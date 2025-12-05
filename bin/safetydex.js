@@ -398,6 +398,10 @@ function sshCommonArgs(sshPort, keyPath) {
     '-o',
     'UserKnownHostsFile=/dev/null',
     '-o',
+    'GlobalKnownHostsFile=/dev/null',
+    '-o',
+    'LogLevel=ERROR',
+    '-o',
     'IdentitiesOnly=yes',
     '-o',
     `ConnectTimeout=${Math.ceil(SSH_CONNECT_TIMEOUT / 1000)}`
