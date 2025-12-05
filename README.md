@@ -29,7 +29,7 @@ All non `--sd-*` flags are forwarded to codex.
 - `--sd-wrap tmux|stmux|none|auto` (default tmux)
 - `--sd-help`, `-h`          Show wrapper help
 
-Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`, `DODEX_PORT`, `DODEX_WRAP` (legacy `SAFETYDEX_*` also read).
+Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`, `DODEX_PORT`, `DODEX_WRAP`
 
 ## Features
 - Container sandbox: Ubuntu 22.04, Node 20, SSH; mounts cwd to `/workspace`, mounts `~/.codex`, matches host UID/GID.
