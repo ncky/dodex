@@ -49,6 +49,7 @@ function hasLocalStmux() {
 }
 
 const LOG_FILE = path.join(repoRoot, "dodex.log");
+let logFileEnabled = false;
 let tmuxSocketPath = null;
 let codexPaneTarget = null;
 let afkMode = false;
@@ -107,10 +108,12 @@ function addLog(line) {
   const lines = line.toString().split(/\r?\n/).filter(Boolean);
   for (const l of lines) {
     state.logs.push(l);
-    try {
-      fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${l}\n`);
-    } catch {
-      /* ignore */
+    if (logFileEnabled) {
+      try {
+        fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${l}\n`);
+      } catch {
+        /* ignore */
+      }
     }
     if (state.logs.length > MAX_LOG_LINES) {
       state.logs.splice(0, state.logs.length - MAX_LOG_LINES);
@@ -308,6 +311,7 @@ function parseArgs(argv) {
     forceRebuild: false,
     editDockerfile: false,
     guard: true,
+    logFile: false,
     wrap: process.env.DODEX_WRAP || process.env.SAFETYDEX_WRAP || "tmux",
     help: false,
   };
@@ -363,6 +367,10 @@ function parseArgs(argv) {
       opts.guard = false;
       continue;
     }
+    if (arg === "--sd-log") {
+      opts.logFile = true;
+      continue;
+    }
     if (arg === "--sd-wrap" && argv[i + 1]) {
       opts.wrap = argv[++i];
       continue;
@@ -394,6 +402,7 @@ Options:
   --sd-rebuild        Force docker build for the image before run
   --sd-edit           Open the Dockerfile in your \$EDITOR and exit
   --sd-no-guard       Disable workspace guard auto-checkpoints
+  --sd-log            Enable writing session logs to dodex.log (default: off)
   --sd-wrap <mode>    Wrap session with tmux|stmux|none|auto (default: tmux)
   --sd-keep           Leave container running after exit
   --sd-dry-run        Show planned actions without starting anything
@@ -1346,6 +1355,7 @@ async function stopContainer(name) {
 
 async function main() {
   const { opts, codexArgs } = parseArgs(process.argv.slice(2));
+  logFileEnabled = opts.logFile;
   if (opts.help) {
     printHelp();
     return;
