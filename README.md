@@ -18,7 +18,7 @@ All non `--sd-*` flags are forwarded to codex.
 
 ## CLI flags
 - `--sd-image <name>`        Docker image (default `dodex:latest`)
-- `--sd-name <name>`         Container name (default `dodex-default`)
+- `--sd-name <name>`         Container name (default random `dodex-<xxxxxx>`)
 - `--sd-port <port>`         Host SSH port (default 4022 or next free)
 - `--sd-rebuild`             Force rebuild image
 - `--sd-no-build`            Skip build even if missing
@@ -27,10 +27,11 @@ All non `--sd-*` flags are forwarded to codex.
 - `--sd-dry-run`             Print plan, do nothing
 - `--sd-no-guard`            Disable checkpoints
 - `--sd-reset-guard`         Wipe guard history (re-init) before starting
-- `--sd-wrap tmux|stmux|none|auto` (default tmux)
+- `--sd-wrap tmux|none`      (default tmux)
 - `--sd-help`, `-h`          Show wrapper help
 
 Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`, `DODEX_PORT`, `DODEX_WRAP`
+Defaults: if no name is given, each run uses a fresh random container name to allow multiple concurrent dodex instances.
 
 ## Features
 - Container sandbox: Ubuntu 22.04, Node 20, SSH; mounts cwd to `/workspace`, mounts `~/.codex`, matches host UID/GID.
@@ -42,12 +43,9 @@ Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`,
   - Skip commits when only `.dodex/` files change; `--sd-reset-guard` wipes prior history.
 - Ports/logs helpers: Ctrl-p lists ports and opens SSH tunnels; Ctrl-l tails Docker logs.
 - Notify hook: sets `/workspace/.dodex/notify.sh` to capture agent turn events.
-- Wrap modes: tmux popups if tmux≥3.2; stmux layout if selected/auto; `--sd-wrap=none` falls back to plain ssh.
+- Wrap modes: tmux popups if tmux≥3.2; --sd-wrap=none` falls back to plain ssh.
 - Lifecycle: injects SSH key, runs codex, stops container on exit unless `--sd-keep`; `--sd-dry-run` shows what would happen.
 
 ## Requirements
-- Node.js 18+, Docker 24+ running, ssh client.
-- tmux recommended for the wrapper UI; lazygit optional for guard view.
-
-## If codex is missing in the container
-Connect with `docker exec -it <container> bash`, install codex, then rerun dodex.
+- Node.js 18+, Docker 24+ running, tmux.
+- lazygit optional for guard view.

@@ -34,7 +34,6 @@ import { commandExists, hasLocalStmux } from "../lib/system.js";
 import { openDockerfileInEditor } from "../lib/editor.js";
 import {
   DEFAULT_IMAGE,
-  DEFAULT_NAME,
   DEFAULT_PASSWORD,
   DEFAULT_USER,
   GUARD_DIRNAME,
@@ -60,7 +59,7 @@ async function main() {
   const hostUid = typeof process.getuid === "function" ? process.getuid() : 1000;
   const hostGid = typeof process.getgid === "function" ? process.getgid() : 1000;
   const sshPort = opts.port || (await findOpenPort());
-  const containerName = opts.name || DEFAULT_NAME;
+  const containerName = opts.name;
   const image = opts.image || DEFAULT_IMAGE;
 
   if (opts.dryRun) {
