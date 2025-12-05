@@ -10,7 +10,7 @@ npm link        # or: npm install -g .
 
 ## Quick use
 ```
-dodex --yolo --search                # run codex in the sandbox
+dodex               # run codex --yolo --search in the sandbox
 dodex --sd-dry-run                   # show plan only
 dodex --sd-image mytag -- --help     # custom image, pass flags through
 ```
