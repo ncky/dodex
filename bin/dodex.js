@@ -54,9 +54,26 @@ let codexPaneTarget = null;
 let afkMode = false;
 let afkStart = null;
 let afkSendCount = 0;
-let afkInterval = null;
-let afkPaneId = null;
-let afkTicker = null;
+let afkPollInterval = null;
+let afkUiInterval = null;
+
+const AFK_MESSAGES = [
+  "continue",
+  "keep going with those next steps",
+  "what are some ways we could enhance this project",
+  "push this further",
+  "continue working on that",
+  "keep iterating on that idea",
+  "try the next improvement you suggested",
+  "propose a better version and apply it",
+  "can you refine that result",
+  "explore another approach to improve this",
+  "continue working down that line",
+  "check for any issues in our approach and suggest fixes for them",
+  "continue",
+  "continue with the next steps",
+  "that sounds good we should continue along that line while looking for similar improvements and additons",
+];
 
 const state = {
   steps: [
@@ -150,11 +167,16 @@ function formatDuration(ms) {
   return `${h}:${m}:${s}`;
 }
 
+function pickAfkMessage() {
+  if (!AFK_MESSAGES.length) return "continue";
+  const idx = Math.floor(Math.random() * AFK_MESSAGES.length);
+  return AFK_MESSAGES[idx];
+}
+
 async function updateAfkStatusLine() {
   if (!tmuxSocketPath) return;
-  const right = afkMode
-    ? ` AFK ${formatDuration(Date.now() - (afkStart || Date.now()))} sent:${afkSendCount} `
-    : "";
+  const elapsed = afkStart ? formatDuration(Date.now() - afkStart) : "00:00:00";
+  const right = ` AFK ${afkMode ? elapsed : "OFF"} sent:${afkSendCount} `;
   try {
     await execa("tmux", [
       "-S",
@@ -167,6 +189,18 @@ async function updateAfkStatusLine() {
   } catch {
     /* ignore */
   }
+}
+
+function startAfkUiLoop() {
+  if (afkUiInterval) return;
+  afkUiInterval = setInterval(() => {
+    if (afkMode) updateAfkStatusLine();
+  }, 1000);
+}
+
+function stopAfkUiLoop() {
+  if (afkUiInterval) clearInterval(afkUiInterval);
+  afkUiInterval = null;
 }
 
 function formatStep(step) {
@@ -205,21 +239,32 @@ function setAfk(on) {
   if (on) {
     afkStart = Date.now();
     afkSendCount = 0;
-    if (afkInterval) clearInterval(afkInterval);
-    afkInterval = setInterval(() => {
-      updateAfkStatusLine();
-      renderAfkPane();
-    }, 1000);
-    renderAfkPane(true);
+    startAfkUiLoop();
   } else {
     afkStart = null;
     afkSendCount = 0;
-    if (afkInterval) clearInterval(afkInterval);
-    afkInterval = null;
-    closeAfkPane();
+    stopAfkUiLoop();
   }
   updateAfkStatusLine();
+  setStatusColor(on);
   addLog(`afk ${on ? "ON" : "OFF"}`);
+}
+
+async function setStatusColor(on) {
+  if (!tmuxSocketPath) return;
+  const style = on ? "bg=yellow,fg=black" : "bg=colour240,fg=white";
+  try {
+    await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "set-option",
+      "-g",
+      "status-style",
+      style,
+    ]);
+  } catch {
+    /* ignore */
+  }
 }
 
 function stopRenderLoop() {
@@ -244,65 +289,7 @@ function splitMessage(msg) {
   return { title, body };
 }
 
-async function renderAfkPane(force = false) {
-  if (!tmuxSocketPath) return;
-  if (!afkMode) {
-    await closeAfkPane();
-    return;
-  }
-  const elapsed = afkStart ? formatDuration(Date.now() - afkStart) : "00:00:00";
-  const msg = `AFK MODE\\nTime: ${elapsed}\\nSent: ${afkSendCount}\\nCtrl+A to toggle`;
-  // If pane exists, update by killing and recreating (simpler and robust).
-  if (afkPaneId) {
-    try {
-      await execa("tmux", ["-S", tmuxSocketPath, "kill-pane", "-t", afkPaneId]);
-    } catch {
-      /* ignore */
-    }
-    afkPaneId = null;
-  }
-  try {
-    const out = await execa("tmux", [
-      "-S",
-      tmuxSocketPath,
-      "display-popup",
-      "-d",
-      ".", // stay in same cwd
-      "-x",
-      "R",
-      "-y",
-      "1",
-      "-w",
-      "25",
-      "-h",
-      "6",
-      "-E",
-      `printf '${msg.replace(/'/g, "'\\''")}'`,
-    ]);
-    // tmux display-popup doesn't return pane id; try to capture last popup pane.
-    const paneOut = await execa("tmux", [
-      "-S",
-      tmuxSocketPath,
-      "display-message",
-      "-p",
-      "#{pane_id}",
-    ]);
-    afkPaneId = paneOut.stdout.trim();
-  } catch (err) {
-    addLog(`afk pane error: ${err.message}`);
-  }
-}
-
-async function closeAfkPane() {
-  if (!tmuxSocketPath || !afkPaneId) return;
-  try {
-    await execa("tmux", ["-S", tmuxSocketPath, "kill-pane", "-t", afkPaneId]);
-  } catch {
-    /* ignore */
-  } finally {
-    afkPaneId = null;
-  }
-}
+// AFK popup removed; status bar color/right text indicate AFK.
 
 function shellQuote(arg) {
   if (arg === undefined || arg === null) return "";
@@ -526,14 +513,10 @@ async function createCheckpoint(workspace, title, body = "") {
       body && body.trim().length
         ? ["-C", guardDir, "commit", "-m", commitMsg, "-m", body]
         : ["-C", guardDir, "commit", "-m", commitMsg];
-    const commit = await execa(
-      "git",
-      commitArgs,
-      {
-        stdio: "pipe",
-        reject: false,
-      },
-    );
+    const commit = await execa("git", commitArgs, {
+      stdio: "pipe",
+      reject: false,
+    });
     addLog(`guard commit exit ${commit.exitCode}: ${commitMsg}`);
   } catch (err) {
     addLog(`guard checkpoint failed: ${err.message}`);
@@ -692,25 +675,25 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
     for (const line of lines) {
       try {
         const evt = JSON.parse(line);
-    if (evt.type === "agent-turn-complete") {
-      const last =
-        evt["last-assistant-message"] ||
-        evt["last_assistant_message"] ||
-        "";
-      const { title, body } = splitMessage(last);
-      addLog(`notify (${reason}): ${title}`);
-      onTurnComplete(title, body);
-      readAfkFlagOnce().then((flag) => {
-        if (flag) {
-          tmuxSendMessage("continue working on that")
-            .then(() => {
-              afkSendCount += 1;
-              updateAfkStatusLine();
-            })
-            .catch(() => {});
+        if (evt.type === "agent-turn-complete") {
+          const last =
+            evt["last-assistant-message"] ||
+            evt["last_assistant_message"] ||
+            "";
+          const { title, body } = splitMessage(last);
+          addLog(`notify (${reason}): ${title}`);
+          onTurnComplete(title, body);
+          readAfkFlagOnce().then((flag) => {
+            if (flag) {
+              tmuxSendMessage(pickAfkMessage())
+                .then(() => {
+                  afkSendCount += 1;
+                  updateAfkStatusLine();
+                })
+                .catch(() => {});
+            }
+          });
         }
-      });
-    }
       } catch (err) {
         addLog(`notify parse error: ${err.message}`);
       }
@@ -771,6 +754,18 @@ async function readAfkFlagOnce() {
   } catch {
     return afkMode;
   }
+}
+
+function startAfkPoller() {
+  if (afkPollInterval) return;
+  afkPollInterval = setInterval(() => {
+    readAfkFlagOnce().catch(() => {});
+  }, 1000);
+}
+
+function stopAfkPoller() {
+  if (afkPollInterval) clearInterval(afkPollInterval);
+  afkPollInterval = null;
 }
 
 async function runWithTmux({
@@ -922,7 +917,9 @@ done
     'set -g status-right ""',
     "set -g status-interval 5",
     "set -g status-left-length 80",
-    "set -g status-right-length 0",
+    "set -g status-right-length 80",
+    "set -g status-style bg=colour240,fg=white",
+    "set -g @dodex_afk off",
     'set -g status-left " dodex | C-g:guard C-p:ports C-l:logs C-s:ssh C-h:help C-q:close/quit | ENTER/Esc exits popup "',
   ].join("\n");
 
@@ -949,6 +946,9 @@ done
   const sessionName = `dodex-${Date.now()}`;
   const socketPath = path.join(tmpDir, "tmux.sock");
   tmuxSocketPath = socketPath;
+  startAfkPoller();
+  updateAfkStatusLine();
+  setStatusColor(false);
   try {
     const tmuxProc = execa(
       "tmux",
@@ -965,6 +965,8 @@ done
       { stdio: "inherit" },
     );
     tmuxProc.on("exit", () => {
+      stopAfkPoller();
+      stopAfkUiLoop();
       tmuxSocketPath = null;
       codexPaneTarget = null;
       afkMode = false;
@@ -975,6 +977,8 @@ done
     }, 500);
     await tmuxProc;
   } finally {
+    stopAfkPoller();
+    stopAfkUiLoop();
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {
