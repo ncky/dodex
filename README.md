@@ -27,6 +27,7 @@ All non `--sd-*` flags are forwarded to codex.
 - `--sd-dry-run`             Print plan, do nothing
 - `--sd-no-guard`            Disable checkpoints
 - `--sd-reset-guard`         Wipe guard history (re-init) before starting
+- `--sd-clean`               Remove .dodex and .workspace-guard on exit
 - `--sd-wrap tmux|none`      (default tmux)
 - `--sd-help`, `-h`          Show wrapper help
 

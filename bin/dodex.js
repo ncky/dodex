@@ -100,6 +100,14 @@ async function main() {
       );
     }
     cleanups.forEach((fn) => fn && fn());
+    if (opts.clean) {
+      try {
+        fs.rmSync(path.join(workspace, ".workspace-guard"), { recursive: true, force: true });
+        fs.rmSync(path.join(workspace, ".dodex"), { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
     if (signal) process.exit(1);
   };
 
