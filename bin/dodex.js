@@ -867,7 +867,7 @@ done
   const helpScript = path.join(tmpDir, "help.sh");
   fs.writeFileSync(
     helpScript,
-    `#!/usr/bin/env bash\ncat <<'EOF'\ndodex tmux controls:\n  Ctrl-g: lazygit on guard repo\n  Ctrl-p: ports/tunnels view\n  Ctrl-l: container logs\n  Ctrl-s: ssh into container tmux (dodex session)\n  Ctrl-h: this help\n  Ctrl-q: quit session\n\nPress enter to close\nEOF\nread\n`,
+    `#!/usr/bin/env bash\ncat <<'EOF'\ndodex tmux controls:\n  Ctrl-g: workspace guard to avoid ever losing data, automatically checkpoints every agent turn\n  Ctrl-p: ports tunneling helper\n  Ctrl-l: container logs\n  Ctrl-s: ssh into dev container (session: dodex) type 'exit' to close\n  Ctrl-h: this help\n  Ctrl-a: toggle AFK (status bar shows timer & sent count)\n  Ctrl-q: quit session\n\nStatus bar:\n  Grey = normal, Yellow = AFK on\n  Right side shows: AFK <hh:mm:ss/off> sent:<count>\n\nAFK mode:\n  - Host tmux user option @dodex_afk tracks AFK state\n  - When AFK is ON, each Codex turn auto-sends a random nudge (sent counter)\n  - Toggle via Ctrl-a or by setting @dodex_afk\n\nGuard checkpoints (default on):\n  - On each Codex turn complete, workspace snapshot saved to ./.workspace-guard\n  - See changes via Ctrl-g (lazygit)\n\nPorts helper:\n  - Ctrl-p lists container ports and opens SSH tunnels\n\nLogs:\n  - Ctrl-l tails docker logs for the running container\n\nPress enter to close\nEOF\nread\n`,
     { mode: 0o755 },
   );
 
@@ -920,7 +920,7 @@ done
     "set -g status-right-length 80",
     "set -g status-style bg=colour240,fg=white",
     "set -g @dodex_afk off",
-    'set -g status-left " dodex | C-g:guard C-p:ports C-l:logs C-s:ssh C-h:help C-q:close/quit | ENTER/Esc exits popup "',
+    'set -g status-left " dodex CTRL | G:guard P:ports L:logs S:ssh H:help A:afk Q:quit"',
   ].join("\n");
 
   const binds = [
@@ -928,7 +928,7 @@ done
     `bind-key -n C-p display-popup -E -w 90% -h 85% "bash ${portsScript}"`,
     `bind-key -n C-l display-popup -E -w 90% -h 85% "bash ${logsScript}"`,
     `bind-key -n C-s display-popup -E -w 90% -h 85% "bash ${sshTmuxScript}"`,
-    `bind-key -n C-h display-popup -E -w 70% -h 50% "bash ${helpScript}"`,
+    `bind-key -n C-h display-popup -E -w 90% -h 85% "bash ${helpScript}"`,
     // Ctrl-a: toggle AFK mode via tmux user option @dodex_afk.
     `bind-key -n C-a run-shell "if [ \\\"$(tmux show-options -gqv @dodex_afk)\\\" = \\\"on\\\" ]; then tmux set -gu @dodex_afk; tmux display-message 'AFK OFF'; else tmux set -g @dodex_afk on; tmux display-message 'AFK ON'; fi"`,
     // Ctrl-q: close any popup; if none are open, quit the session.
