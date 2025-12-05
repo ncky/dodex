@@ -10,6 +10,7 @@ RUN apt-get update && \
     gnupg \
     openssh-server \
     sudo \
+    python \
     python3 \
     python3-venv \
     python3-pip \
@@ -23,6 +24,19 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /var/run/sshd /opt/dodex
+
+# Rust toolchain (minimal profile) for the user
+ENV CARGO_HOME=/home/coder/.cargo
+ENV RUSTUP_HOME=/home/coder/.rustup
+RUN mkdir -p "$CARGO_HOME" "$RUSTUP_HOME" && chown -R coder:coder "$CARGO_HOME" "$RUSTUP_HOME"
+USER neko
+RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal && \
+    echo 'source "$HOME/.cargo/env"' >> /home/coder/.bashrc
+ENV PATH="/home/coder/.cargo/bin:${PATH}"
+USER root
+
+RUN python3 -m pip install --no-cache-dir --upgrade pip && \
+    python3 -m pip install --no-cache-dir uv pipx
 
 COPY entrypoint.sh /opt/dodex/entrypoint.sh
 RUN chmod +x /opt/dodex/entrypoint.sh

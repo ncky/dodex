@@ -17,14 +17,13 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..");
 
 const DEFAULT_IMAGE =
-  process.env.DODEX_IMAGE ||
-  process.env.SAFETYDEX_IMAGE ||
-  "dodex:latest";
+  process.env.DODEX_IMAGE || process.env.SAFETYDEX_IMAGE || "dodex:latest";
 const DEFAULT_NAME =
   process.env.DODEX_CONTAINER ||
   process.env.SAFETYDEX_CONTAINER ||
   "dodex-default";
-const DEFAULT_USER = process.env.DODEX_USER || process.env.SAFETYDEX_USER || "coder";
+const DEFAULT_USER =
+  process.env.DODEX_USER || process.env.SAFETYDEX_USER || "coder";
 const DEFAULT_PASSWORD =
   process.env.DODEX_PASSWORD || process.env.SAFETYDEX_PASSWORD || "dodex";
 const DEFAULT_PORT = Number(
@@ -37,7 +36,7 @@ const SSH_CONNECT_TIMEOUT = 20_000;
 const GUARD_DIRNAME = ".workspace-guard";
 const DODEX_DIRNAME = ".dodex";
 const NOTIFY_LOG = "notify.log";
-const NOTIFY_SCRIPT = "notify.sh";
+const NOTIFY_SCRIPT = "turn_end.py";
 
 function hasLocalStmux() {
   const stmuxPath = path.join(repoRoot, "node_modules", ".bin", "stmux");
@@ -48,6 +47,8 @@ function hasLocalStmux() {
     return false;
   }
 }
+
+const LOG_FILE = path.join(repoRoot, "dodex.log");
 
 const state = {
   steps: [
@@ -81,6 +82,11 @@ function addLog(line) {
   const lines = line.toString().split(/\r?\n/).filter(Boolean);
   for (const l of lines) {
     state.logs.push(l);
+    try {
+      fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${l}\n`);
+    } catch {
+      /* ignore */
+    }
     if (state.logs.length > MAX_LOG_LINES) {
       state.logs.splice(0, state.logs.length - MAX_LOG_LINES);
     }
@@ -112,8 +118,7 @@ function render() {
   const logText = logs.join("\n");
 
   const header =
-    chalk.bold.cyan("Dodex") +
-    chalk.gray(" · containerized codex launcher");
+    chalk.bold.cyan("Dodex") + chalk.gray(" · containerized codex launcher");
   const divider = chalk.gray("─".repeat(80));
   const body = `${header}\n${chalk.bold("Logs (tail)")}\n${logText || chalk.gray("…waiting for output…")}\n${divider}\n${chalk.bold("Checklist")}\n${stepText}`;
   logUpdate(body);
@@ -130,6 +135,13 @@ function stopRenderLoop() {
   state.timer = null;
   logUpdate.clear();
   logUpdate.done();
+}
+
+function summarizeMessage(msg) {
+  if (!msg) return "codex turn complete";
+  const clean = msg.replace(/\s+/g, " ").trim();
+  if (!clean) return "codex turn complete";
+  return clean.length > 72 ? `${clean.slice(0, 69)}…` : clean;
 }
 
 function shellQuote(arg) {
@@ -293,20 +305,17 @@ async function ensureGuardRepo(workspace) {
   if (!gitExists) {
     await execa("git", ["-C", guardDir, "init"], { stdio: "pipe" });
     await execa("git", ["-C", guardDir, "config", "core.worktree", workspace]);
-    await execa("git", [
-      "-C",
-      guardDir,
-      "config",
-      "user.email",
-      "dodex@local",
-    ]);
+    // Avoid host/global excludes interfering with guard tracking.
+    await execa("git", ["-C", guardDir, "config", "core.excludesfile", ""], {
+      stdio: "pipe",
+      reject: false,
+    });
+    await execa("git", ["-C", guardDir, "config", "user.email", "dodex@local"]);
     await execa("git", ["-C", guardDir, "config", "user.name", "Dodex"]);
     const excludePath = path.join(guardDir, ".git", "info", "exclude");
-    await fs.promises.appendFile(
-      excludePath,
-      `${GUARD_DIRNAME}/\n${DODEX_DIRNAME}/\n`,
-      { encoding: "utf8" },
-    );
+    await fs.promises.appendFile(excludePath, `${GUARD_DIRNAME}/\n`, {
+      encoding: "utf8",
+    });
     // initial baseline commit
     await execa("git", ["-C", guardDir, "add", "-A"], {
       stdio: "pipe",
@@ -317,17 +326,39 @@ async function ensureGuardRepo(workspace) {
       reject: false,
     });
   }
+  // Ensure we do NOT ignore .dodex (so notify log changes are tracked).
+  const excludePath = path.join(guardDir, ".git", "info", "exclude");
+  let exclude = "";
+  try {
+    exclude = await fs.promises.readFile(excludePath, "utf8");
+  } catch {
+    exclude = "";
+  }
+  const lines = exclude.split(/\r?\n/).filter((l) => {
+    const t = l.trim();
+    return t && t !== `${DODEX_DIRNAME}/`;
+  });
+  if (!lines.includes(`${GUARD_DIRNAME}/`)) lines.push(`${GUARD_DIRNAME}/`);
+  await fs.promises.writeFile(excludePath, lines.join("\n") + "\n", "utf8");
+  addLog(`guard excludes set to: ${lines.join(", ") || "(none)"}`);
   return { guardDir, gitDir };
 }
 
 async function createCheckpoint(workspace, message) {
   const { guardDir } = await ensureGuardRepo(workspace);
   try {
+    // Force-add notify log even if globally ignored.
+    await execa(
+      "git",
+      ["-C", guardDir, "add", "-f", path.join("..", DODEX_DIRNAME, NOTIFY_LOG)],
+      { stdio: "pipe", reject: false },
+    );
     const status = await execa(
       "git",
       ["-C", guardDir, "status", "--porcelain"],
       { stdio: "pipe", reject: false },
     );
+    addLog(`guard status: ${status.stdout.trim() || "clean"}`);
     if ((status.stdout || "").trim().length === 0) return;
     await execa("git", ["-C", guardDir, "add", "-A"], { stdio: "pipe" });
     const commitMsg = message || `checkpoint ${new Date().toISOString()}`;
@@ -339,7 +370,7 @@ async function createCheckpoint(workspace, message) {
         reject: false,
       },
     );
-    if (commit.exitCode === 0) addLog(`guard: ${commitMsg}`);
+    addLog(`guard commit exit ${commit.exitCode}: ${commitMsg}`);
   } catch (err) {
     addLog(`guard checkpoint failed: ${err.message}`);
   }
@@ -348,58 +379,135 @@ async function createCheckpoint(workspace, message) {
 async function ensureNotifyArtifacts(workspace) {
   const { notifyDir, notifyLog, notifyScript } = guardPaths(workspace);
   await fs.promises.mkdir(notifyDir, { recursive: true });
-  if (!fs.existsSync(notifyScript)) {
-    const script = `#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\\n' "$1" >> /workspace/${DODEX_DIRNAME}/${NOTIFY_LOG}
-`;
-    await fs.promises.writeFile(notifyScript, script, {
-      encoding: "utf8",
-      mode: 0o755,
-    });
-  }
-  if (!fs.existsSync(notifyLog)) {
-    await fs.promises.writeFile(notifyLog, "", "utf8");
-  }
+  // Always rewrite to keep permissions/contents correct.
+  const script = `#!/usr/bin/env python3
+import json, sys, pathlib
+
+LOG_PATH = pathlib.Path("/workspace/${DODEX_DIRNAME}/${NOTIFY_LOG}")
+
+def parse_payload():
+    # Prefer last argv (Codex appends JSON as the final arg), but also allow stdin piping.
+    raw = sys.argv[-1] if len(sys.argv) >= 2 else sys.stdin.read()
+    raw = (raw or "").strip()
+
+    # Tolerate prefixes like +{...}
+    if raw.startswith("+"):
+        raw = raw[1:].lstrip()
+
+    return json.loads(raw)
+
+def main():
+    try:
+        payload = parse_payload()
+    except Exception:
+        return
+
+    event_type = payload.get("type") or "agent-turn-complete"
+    if event_type != "agent-turn-complete":
+        return
+
+    # Accept both shapes: Codex payload and your condensed log payload.
+    msg = (
+        payload.get("last-assistant-message")
+        or payload.get("last_assistant_message")
+        or payload.get("last")
+        or payload.get("summary")
+        or ""
+    )
+
+    out = {"type": "agent-turn-complete", "last-assistant-message": msg}
+    line = json.dumps(out, ensure_ascii=False)
+
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOG_PATH.open("a", encoding="utf-8") as f:
+        f.write(line + "\\n")
+
+    print(line, flush=True)
+
+if __name__ == "__main__":
+    main()
+  `;
+
+  await fs.promises.writeFile(notifyScript, script, {
+    encoding: "utf8",
+    mode: 0o755,
+  });
+  await fs.promises.writeFile(notifyLog, "", { flag: "a" }); // touch
   return { notifyLog, notifyScript };
 }
 
-async function appendNotifyConfig(workspace) {
-  const configDir = path.join(os.homedir(), ".codex");
-  const configFile = path.join(configDir, "config.toml");
-  await fs.promises.mkdir(configDir, { recursive: true });
+async function prepareCodexConfig({ workspace }) {
+  const hostCodex = path.join(os.homedir(), ".codex");
+  const tmpCodex = fs.mkdtempSync(path.join(os.tmpdir(), "dodex-codex-"));
+
+  // Copy host codex dir if it exists
+  if (fs.existsSync(hostCodex)) {
+    await fs.promises.cp(hostCodex, tmpCodex, {
+      recursive: true,
+      errorOnExist: false,
+    });
+  }
+
+  const configFile = path.join(tmpCodex, "config.toml");
+  await fs.promises.mkdir(path.dirname(configFile), { recursive: true });
   if (!fs.existsSync(configFile)) {
     await fs.promises.writeFile(configFile, "", "utf8");
   }
-  const current = await fs.promises.readFile(configFile, "utf8");
-  const targetLine = `notify = ["/workspace/${DODEX_DIRNAME}/${NOTIFY_SCRIPT}"]`;
 
-  // Remove all existing notify lines and our old comment to avoid duplicate keys.
+  const current = await fs.promises.readFile(configFile, "utf8");
+  const targetLine = `notify=["python3", "/workspace/${DODEX_DIRNAME}/${NOTIFY_SCRIPT}"]`;
+  const trustedBlock = `[projects."/workspace"]\ntrust_level = "trusted"\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n`;
+  const tuiBlock = `[tui]\nnotifications = true\n`;
+
   const filtered = current
     .split(/\r?\n/)
-    .filter(
-      (line) =>
-        !line.trim().startsWith("notify =") &&
-        !line.includes("# dodex auto-notify"),
-    )
+    .filter((line) => {
+      const t = line.trim();
+      return (
+        !t.startsWith("notify =") &&
+        !t.includes("# dodex auto-notify") &&
+        !t.includes("/workspace/.dodex/notify.sh")
+      );
+    })
     .join("\n")
     .trimEnd();
 
-  const lines = [
-    filtered,
-    "",
-    "# dodex auto-notify",
-    targetLine,
-    "",
-  ].filter(Boolean);
+  const parts = [filtered];
+  if (!filtered.includes(targetLine)) {
+    parts.push("\n", "# dodex auto-notify", targetLine);
+  }
+  if (!filtered.includes('[projects."/workspace"]')) {
+    parts.push("", trustedBlock.trim());
+  }
+  if (
+    !/^\[tui\]/m.test(filtered) ||
+    !/^\s*notifications\s*=\s*true/m.test(filtered)
+  ) {
+    parts.push("", tuiBlock.trim());
+  }
+  parts.push("");
+  await fs.promises.writeFile(
+    configFile,
+    parts.filter(Boolean).join("\n"),
+    "utf8",
+  );
 
-  await fs.promises.writeFile(configFile, lines.join("\n"), "utf8");
+  const cleanup = () => {
+    try {
+      fs.rmSync(tmpCodex, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return { codexDir: tmpCodex, cleanup };
 }
 
 async function startNotifyWatcher(workspace, onTurnComplete) {
   const { notifyLog } = guardPaths(workspace);
   let offset = 0;
   let active = true;
+  addLog(`notify watcher started for ${notifyLog}`);
 
   // Ensure file exists
   await fs.promises.mkdir(path.dirname(notifyLog), { recursive: true });
@@ -407,7 +515,7 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
     await fs.promises.writeFile(notifyLog, "", "utf8");
   }
 
-  async function readNew() {
+  async function readNew(reason = "tail") {
     const stat = await fs.promises.stat(notifyLog).catch(() => null);
     if (!stat) return;
     if (stat.size < offset) offset = 0;
@@ -422,7 +530,13 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
       try {
         const evt = JSON.parse(line);
         if (evt.type === "agent-turn-complete") {
-          onTurnComplete(evt);
+          const last =
+            evt["last-assistant-message"] ||
+            evt["last_assistant_message"] ||
+            "";
+          const summary = summarizeMessage(last);
+          addLog(`notify (${reason}): ${summary}`);
+          onTurnComplete(summary);
         }
       } catch (err) {
         addLog(`notify parse error: ${err.message}`);
@@ -431,12 +545,14 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
   }
 
   const watcher = fs.watch(notifyLog, () => {
-    readNew().catch((err) => addLog(`notify watch error: ${err.message}`));
+    readNew("watch").catch((err) =>
+      addLog(`notify watch error: ${err.message}`),
+    );
   });
 
   // Also poll every second in case of missed events
   const interval = setInterval(() => {
-    readNew().catch((err) => addLog(`notify poll error: ${err.message}`));
+    readNew("poll").catch((err) => addLog(`notify poll error: ${err.message}`));
   }, 1000);
 
   return () => {
@@ -1066,10 +1182,14 @@ async function main() {
       forceRebuild: opts.forceRebuild,
     });
 
+    let codexConfigCleanup = null;
+    const codexPrepared = await prepareCodexConfig({ workspace });
+    codexConfigCleanup = codexPrepared.cleanup;
+    if (codexConfigCleanup) cleanups.push(codexConfigCleanup);
+
     if (opts.guard) {
       await ensureGuardRepo(workspace);
       await ensureNotifyArtifacts(workspace);
-      await appendNotifyConfig(workspace);
       await createCheckpoint(workspace, "dodex start");
     }
 
@@ -1078,7 +1198,7 @@ async function main() {
       image,
       sshPort,
       workspace,
-      codexDir,
+      codexDir: codexPrepared.codexDir,
       user: DEFAULT_USER,
       password: DEFAULT_PASSWORD,
       hostUid,
@@ -1089,8 +1209,8 @@ async function main() {
     logTail = tailLogs(containerName);
 
     if (opts.guard) {
-      stopNotify = await startNotifyWatcher(workspace, async () => {
-        await createCheckpoint(workspace, "codex turn complete");
+      stopNotify = await startNotifyWatcher(workspace, async (summary) => {
+        await createCheckpoint(workspace, summary || "codex turn complete");
       });
     }
 
