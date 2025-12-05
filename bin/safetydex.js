@@ -567,7 +567,7 @@ done
       "set -euo pipefail",
       // If any popup panes exist, kill them; otherwise kill the session.
       'if tmux list-panes -F "#{pane_in_popup}" 2>/dev/null | grep -q "1"; then',
-      '  tmux list-panes -F "#{pane_id} #{pane_in_popup}" 2>/dev/null | awk \'$2==1{print $1}\' | xargs -r -n1 tmux kill-pane -t',
+      "  tmux list-panes -F \"#{pane_id} #{pane_in_popup}\" 2>/dev/null | awk '$2==1{print $1}' | xargs -r -n1 tmux kill-pane -t",
       "else",
       "  tmux kill-session",
       "fi",
@@ -911,7 +911,7 @@ function buildRemoteCodexCommand(codexArgs) {
   const codexCmd = mergedArgs.length
     ? `codex ${mergedArgs.map(shellQuote).join(" ")}`
     : "codex";
-  return `cd /workspace && echo "[Running inside container - $(hostname)]" && ${codexCmd}`;
+  return `cd /workspace && ${codexCmd}`;
 }
 
 function singleQuote(str) {
