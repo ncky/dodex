@@ -53,6 +53,8 @@ All flags *not* starting with `--sd-` are forwarded to `codex`.
 - `--sd-keep`: Leave the container running after exiting SSH.
 - `--sd-no-build`: Do not build the image if it is missing.
 - `--sd-dry-run`: Print the planned config without starting anything.
+- `--sd-no-guard`: Disable auto workspace checkpoints on Codex turn complete.
+- `--sd-wrap <mode>`: Wrap the session with `tmux|stmux|none|auto` (default `tmux`). In tmux mode: Codex runs full-screen; hotkeys `Ctrl-g` (lazygit guard popup), `Ctrl-p` (ports/tunnels popup), `Ctrl-l` (container logs), `Ctrl-h` (help), `Ctrl-q` (quit). Uses tmux `display-popup` if available (tmux ≥3.2), otherwise falls back to split panes. Requires `tmux` on the host; lazygit optional but recommended.
 - `--sd-help` / `-h`: Show help.
 
 Environment overrides: `SAFETYDEX_IMAGE`, `SAFETYDEX_CONTAINER`, `SAFETYDEX_USER`, `SAFETYDEX_PASSWORD`, `SAFETYDEX_PORT`.
@@ -62,7 +64,18 @@ Environment overrides: `SAFETYDEX_IMAGE`, `SAFETYDEX_CONTAINER`, `SAFETYDEX_USER
 - Node 20 (NodeSource) + global `@openai/codex`, Python 3 + pip/pipx, git, curl, sudo, build-essential.
 - OpenSSH server with a non-root user (`coder`, password `safetydex` by default).
 - Simple entrypoint (`entrypoint.sh`) that aligns UID/GID to the host and tightens SSH config.
+- Autogenerates `/workspace/.safetydex/notify.sh` + `notify.log` to capture Codex notify events.
 
+## Workspace guard (auto checkpoints)
+- A lightweight guard repo lives at `./.workspace-guard` in your workspace (host side). It is masked inside the container so the agent cannot tamper with it.
+- When enabled (default), safetydex sets Codex `notify` to `/workspace/.safetydex/notify.sh`.
+- On every Codex `agent-turn-complete`, safetydex snapshots the workspace into the guard repo.
+- You can disable this with `--sd-no-guard`.
+
+## Host tools
+- Install tmux/lazygit on Debian/Ubuntu: `scripts/install-host-tools.sh` (uses sudo + apt-get).
+- On macOS: `brew install tmux lazygit`.
+- On Arch: `pacman -S tmux lazygit`.
 ## Notes
 - If you have no SSH key, `safetydex` generates a temporary one (cleaned up after).
 - Hit `Ctrl+C` to abort; the container will be stopped automatically.

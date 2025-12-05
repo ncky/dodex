@@ -1,45 +1,67 @@
 #!/usr/bin/env node
 
-import fs from 'fs';
-import os from 'os';
-import net from 'net';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { setTimeout as delay } from 'timers/promises';
-import { randomBytes } from 'crypto';
-import logUpdate from 'log-update';
-import chalk from 'chalk';
-import { execa } from 'execa';
+import fs from "fs";
+import os from "os";
+import net from "net";
+import path from "path";
+import { fileURLToPath } from "url";
+import { setTimeout as delay } from "timers/promises";
+import { randomBytes } from "crypto";
+import logUpdate from "log-update";
+import chalk from "chalk";
+import { execa } from "execa";
+import split2 from "split2";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const repoRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(__dirname, "..");
 
-const DEFAULT_IMAGE = process.env.SAFETYDEX_IMAGE || 'safetydex:latest';
-const DEFAULT_NAME = process.env.SAFETYDEX_CONTAINER || 'safetydex-default';
-const DEFAULT_USER = process.env.SAFETYDEX_USER || 'coder';
-const DEFAULT_PASSWORD = process.env.SAFETYDEX_PASSWORD || 'safetydex';
-const DEFAULT_PORT = process.env.SAFETYDEX_PORT ? Number(process.env.SAFETYDEX_PORT) : 4022;
+const DEFAULT_IMAGE = process.env.SAFETYDEX_IMAGE || "safetydex:latest";
+const DEFAULT_NAME = process.env.SAFETYDEX_CONTAINER || "safetydex-default";
+const DEFAULT_USER = process.env.SAFETYDEX_USER || "coder";
+const DEFAULT_PASSWORD = process.env.SAFETYDEX_PASSWORD || "safetydex";
+const DEFAULT_PORT = process.env.SAFETYDEX_PORT
+  ? Number(process.env.SAFETYDEX_PORT)
+  : 4022;
 const MAX_LOG_LINES = 120;
 const REFRESH_MS = 90;
 const BLINK_MS = 600;
 const SSH_CONNECT_TIMEOUT = 20_000;
+const GUARD_DIRNAME = ".workspace-guard";
+const SAFETYDEX_DIRNAME = ".safetydex";
+const NOTIFY_LOG = "notify.log";
+const NOTIFY_SCRIPT = "notify.sh";
+
+function hasLocalStmux() {
+  const stmuxPath = path.join(repoRoot, "node_modules", ".bin", "stmux");
+  try {
+    fs.accessSync(stmuxPath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const state = {
   steps: [
-    { key: 'docker', label: 'Check Docker', status: 'pending', detail: '' },
-    { key: 'image', label: 'Ensure image', status: 'pending', detail: '' },
-    { key: 'container', label: 'Start container', status: 'pending', detail: '' },
-    { key: 'keys', label: 'Authorize SSH key', status: 'pending', detail: '' },
-    { key: 'ssh', label: 'Wait for SSH', status: 'pending', detail: '' },
-    { key: 'codex', label: 'Launch codex', status: 'pending', detail: '' }
+    { key: "docker", label: "Check Docker", status: "pending", detail: "" },
+    { key: "image", label: "Ensure image", status: "pending", detail: "" },
+    {
+      key: "container",
+      label: "Start container",
+      status: "pending",
+      detail: "",
+    },
+    { key: "keys", label: "Authorize SSH key", status: "pending", detail: "" },
+    { key: "ssh", label: "Wait for SSH", status: "pending", detail: "" },
+    { key: "codex", label: "Launch codex", status: "pending", detail: "" },
   ],
   logs: [],
   timer: null,
-  startTime: Date.now()
+  startTime: Date.now(),
 };
 
-function setStep(key, status, detail = '') {
+function setStep(key, status, detail = "") {
   const step = state.steps.find((s) => s.key === key);
   if (step) {
     step.status = status;
@@ -62,26 +84,31 @@ function codexDotSpinner(startTimeMs) {
   // Based on the Codex TUI blink-dot spinner: toggles a filled/dim dot every ~600ms.
   const elapsedMs = Date.now() - startTimeMs;
   const blinkOn = Math.floor(elapsedMs / BLINK_MS) % 2 === 0;
-  return blinkOn ? chalk.cyan('•') : chalk.dim('◦');
+  return blinkOn ? chalk.cyan("•") : chalk.dim("◦");
 }
 
 function formatStep(step) {
   const spinner = codexDotSpinner(state.startTime);
-  if (step.status === 'pending') return `${chalk.gray('○')} ${step.label}`;
-  if (step.status === 'running') return `${spinner} ${step.label}${step.detail ? chalk.gray(` — ${step.detail}`) : ''}`;
-  if (step.status === 'ok') return `${chalk.green('✔')} ${step.label}${step.detail ? chalk.gray(` — ${step.detail}`) : ''}`;
-  if (step.status === 'fail') return `${chalk.red('✖')} ${step.label}${step.detail ? chalk.red(` — ${step.detail}`) : ''}`;
+  if (step.status === "pending") return `${chalk.gray("○")} ${step.label}`;
+  if (step.status === "running")
+    return `${spinner} ${step.label}${step.detail ? chalk.gray(` — ${step.detail}`) : ""}`;
+  if (step.status === "ok")
+    return `${chalk.green("✔")} ${step.label}${step.detail ? chalk.gray(` — ${step.detail}`) : ""}`;
+  if (step.status === "fail")
+    return `${chalk.red("✖")} ${step.label}${step.detail ? chalk.red(` — ${step.detail}`) : ""}`;
   return `${step.label}`;
 }
 
 function render() {
-  const stepText = state.steps.map(formatStep).join('\n');
+  const stepText = state.steps.map(formatStep).join("\n");
   const logs = state.logs.slice(-MAX_LOG_LINES);
-  const logText = logs.join('\n');
+  const logText = logs.join("\n");
 
-  const header = chalk.bold.cyan('Safetydex') + chalk.gray(' · containerized codex launcher');
-  const divider = chalk.gray('─'.repeat(80));
-  const body = `${header}\n${chalk.bold('Logs (tail)')}\n${logText || chalk.gray('…waiting for output…')}\n${divider}\n${chalk.bold('Checklist')}\n${stepText}`;
+  const header =
+    chalk.bold.cyan("Safetydex") +
+    chalk.gray(" · containerized codex launcher");
+  const divider = chalk.gray("─".repeat(80));
+  const body = `${header}\n${chalk.bold("Logs (tail)")}\n${logText || chalk.gray("…waiting for output…")}\n${divider}\n${chalk.bold("Checklist")}\n${stepText}`;
   logUpdate(body);
 }
 
@@ -99,7 +126,7 @@ function stopRenderLoop() {
 }
 
 function shellQuote(arg) {
-  if (arg === undefined || arg === null) return '';
+  if (arg === undefined || arg === null) return "";
   if (/^[A-Za-z0-9._-]+$/.test(arg)) return arg;
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
@@ -114,57 +141,71 @@ function parseArgs(argv) {
     skipBuild: false,
     forceRebuild: false,
     editDockerfile: false,
-    help: false
+    guard: true,
+    wrap: process.env.SAFETYDEX_WRAP || "tmux",
+    help: false,
   };
   const codexArgs = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--sd-image' && argv[i + 1]) {
+    if (arg === "--sd-image" && argv[i + 1]) {
       opts.image = argv[++i];
       continue;
     }
-    if (arg.startsWith('--sd-image=')) {
-      opts.image = arg.split('=')[1];
+    if (arg.startsWith("--sd-image=")) {
+      opts.image = arg.split("=")[1];
       continue;
     }
-    if (arg === '--sd-name' && argv[i + 1]) {
+    if (arg === "--sd-name" && argv[i + 1]) {
       opts.name = argv[++i];
       continue;
     }
-    if (arg.startsWith('--sd-name=')) {
-      opts.name = arg.split('=')[1];
+    if (arg.startsWith("--sd-name=")) {
+      opts.name = arg.split("=")[1];
       continue;
     }
-    if (arg === '--sd-port' && argv[i + 1]) {
+    if (arg === "--sd-port" && argv[i + 1]) {
       opts.port = Number(argv[++i]);
       continue;
     }
-    if (arg.startsWith('--sd-port=')) {
-      opts.port = Number(arg.split('=')[1]);
+    if (arg.startsWith("--sd-port=")) {
+      opts.port = Number(arg.split("=")[1]);
       continue;
     }
-    if (arg === '--sd-keep') {
+    if (arg === "--sd-keep") {
       opts.keep = true;
       continue;
     }
-    if (arg === '--sd-dry-run') {
+    if (arg === "--sd-dry-run") {
       opts.dryRun = true;
       continue;
     }
-    if (arg === '--sd-no-build') {
+    if (arg === "--sd-no-build") {
       opts.skipBuild = true;
       continue;
     }
-    if (arg === '--sd-rebuild') {
+    if (arg === "--sd-rebuild") {
       opts.forceRebuild = true;
       continue;
     }
-    if (arg === '--sd-edit') {
+    if (arg === "--sd-edit") {
       opts.editDockerfile = true;
       continue;
     }
-    if (arg === '-h' || arg === '--help' || arg === '--sd-help') {
+    if (arg === "--sd-no-guard") {
+      opts.guard = false;
+      continue;
+    }
+    if (arg === "--sd-wrap" && argv[i + 1]) {
+      opts.wrap = argv[++i];
+      continue;
+    }
+    if (arg.startsWith("--sd-wrap=")) {
+      opts.wrap = arg.split("=")[1];
+      continue;
+    }
+    if (arg === "-h" || arg === "--help" || arg === "--sd-help") {
       opts.help = true;
       continue;
     }
@@ -186,6 +227,8 @@ Options:
   --sd-port <port>    Host SSH port to bind (default: ${DEFAULT_PORT})
   --sd-rebuild        Force docker build for the image before run
   --sd-edit           Open the Dockerfile in your \$EDITOR and exit
+  --sd-no-guard       Disable workspace guard auto-checkpoints
+  --sd-wrap <mode>    Wrap session with tmux|stmux|none|auto (default: tmux)
   --sd-keep           Leave container running after exit
   --sd-dry-run        Show planned actions without starting anything
   --sd-no-build       Skip image build even if missing
@@ -200,7 +243,7 @@ Examples:
 
 async function commandExists(cmd) {
   try {
-    await execa('bash', ['-lc', `command -v ${cmd}`]);
+    await execa("bash", ["-lc", `command -v ${cmd}`]);
     return true;
   } catch {
     return false;
@@ -208,49 +251,467 @@ async function commandExists(cmd) {
 }
 
 async function ensureDocker() {
-  setStep('docker', 'running', 'pinging daemon');
+  setStep("docker", "running", "pinging daemon");
   try {
-    await execa('docker', ['version'], { stdio: 'pipe' });
-    setStep('docker', 'ok');
+    await execa("docker", ["version"], { stdio: "pipe" });
+    setStep("docker", "ok");
   } catch (err) {
-    setStep('docker', 'fail', 'docker unavailable');
-    throw new Error('Docker is not available. Please install/enable Docker first.');
+    setStep("docker", "fail", "docker unavailable");
+    throw new Error(
+      "Docker is not available. Please install/enable Docker first.",
+    );
   }
 }
 
 async function openDockerfileInEditor() {
-  const editor = process.env.EDITOR || process.env.VISUAL || 'nano';
-  const filePath = path.join(repoRoot, 'Dockerfile');
-  const proc = execa(editor, [filePath], { stdio: 'inherit' });
+  const editor = process.env.EDITOR || process.env.VISUAL || "nano";
+  const filePath = path.join(repoRoot, "Dockerfile");
+  const proc = execa(editor, [filePath], { stdio: "inherit" });
   await proc;
 }
 
+function guardPaths(workspace) {
+  const guardDir = path.join(workspace, GUARD_DIRNAME);
+  const gitDir = path.join(guardDir, "git");
+  const notifyDir = path.join(workspace, SAFETYDEX_DIRNAME);
+  const notifyLog = path.join(notifyDir, NOTIFY_LOG);
+  const notifyScript = path.join(notifyDir, NOTIFY_SCRIPT);
+  return { guardDir, gitDir, notifyDir, notifyLog, notifyScript };
+}
+
+async function ensureGuardRepo(workspace) {
+  const { guardDir, gitDir } = guardPaths(workspace);
+  await fs.promises.mkdir(guardDir, { recursive: true });
+  const gitExists = fs.existsSync(path.join(guardDir, ".git"));
+  if (!gitExists) {
+    await execa("git", ["-C", guardDir, "init"], { stdio: "pipe" });
+    await execa("git", ["-C", guardDir, "config", "core.worktree", workspace]);
+    await execa("git", [
+      "-C",
+      guardDir,
+      "config",
+      "user.email",
+      "safetydex@local",
+    ]);
+    await execa("git", ["-C", guardDir, "config", "user.name", "Safetydex"]);
+    const excludePath = path.join(guardDir, ".git", "info", "exclude");
+    await fs.promises.appendFile(
+      excludePath,
+      `${GUARD_DIRNAME}/\n${SAFETYDEX_DIRNAME}/\n`,
+      { encoding: "utf8" },
+    );
+    // initial baseline commit
+    await execa("git", ["-C", guardDir, "add", "-A"], {
+      stdio: "pipe",
+      reject: false,
+    });
+    await execa("git", ["-C", guardDir, "commit", "-m", "init checkpoint"], {
+      stdio: "pipe",
+      reject: false,
+    });
+  }
+  return { guardDir, gitDir };
+}
+
+async function createCheckpoint(workspace, message) {
+  const { guardDir } = await ensureGuardRepo(workspace);
+  try {
+    const status = await execa(
+      "git",
+      ["-C", guardDir, "status", "--porcelain"],
+      { stdio: "pipe", reject: false },
+    );
+    if ((status.stdout || "").trim().length === 0) return;
+    await execa("git", ["-C", guardDir, "add", "-A"], { stdio: "pipe" });
+    const commitMsg = message || `checkpoint ${new Date().toISOString()}`;
+    const commit = await execa(
+      "git",
+      ["-C", guardDir, "commit", "-m", commitMsg],
+      {
+        stdio: "pipe",
+        reject: false,
+      },
+    );
+    if (commit.exitCode === 0) addLog(`guard: ${commitMsg}`);
+  } catch (err) {
+    addLog(`guard checkpoint failed: ${err.message}`);
+  }
+}
+
+async function ensureNotifyArtifacts(workspace) {
+  const { notifyDir, notifyLog, notifyScript } = guardPaths(workspace);
+  await fs.promises.mkdir(notifyDir, { recursive: true });
+  if (!fs.existsSync(notifyScript)) {
+    const script = `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$1" >> /workspace/${SAFETYDEX_DIRNAME}/${NOTIFY_LOG}
+`;
+    await fs.promises.writeFile(notifyScript, script, {
+      encoding: "utf8",
+      mode: 0o755,
+    });
+  }
+  if (!fs.existsSync(notifyLog)) {
+    await fs.promises.writeFile(notifyLog, "", "utf8");
+  }
+  return { notifyLog, notifyScript };
+}
+
+async function appendNotifyConfig(workspace) {
+  const configDir = path.join(os.homedir(), ".codex");
+  const configFile = path.join(configDir, "config.toml");
+  await fs.promises.mkdir(configDir, { recursive: true });
+  if (!fs.existsSync(configFile)) {
+    await fs.promises.writeFile(configFile, "", "utf8");
+  }
+  const current = await fs.promises.readFile(configFile, "utf8");
+  const hasNotify =
+    current.includes("notify =") && current.includes(SAFETYDEX_DIRNAME);
+  if (hasNotify) return;
+  const lines = [
+    "",
+    "# safetydex auto-notify",
+    `notify = ["/workspace/${SAFETYDEX_DIRNAME}/${NOTIFY_SCRIPT}"]`,
+    "",
+  ];
+  await fs.promises.appendFile(configFile, lines.join("\n"), "utf8");
+}
+
+async function startNotifyWatcher(workspace, onTurnComplete) {
+  const { notifyLog } = guardPaths(workspace);
+  let offset = 0;
+  let active = true;
+
+  // Ensure file exists
+  await fs.promises.mkdir(path.dirname(notifyLog), { recursive: true });
+  if (!fs.existsSync(notifyLog)) {
+    await fs.promises.writeFile(notifyLog, "", "utf8");
+  }
+
+  async function readNew() {
+    const stat = await fs.promises.stat(notifyLog).catch(() => null);
+    if (!stat) return;
+    if (stat.size < offset) offset = 0;
+    if (stat.size === offset) return;
+    const fd = await fs.promises.open(notifyLog, "r");
+    const buf = Buffer.alloc(stat.size - offset);
+    await fd.read(buf, 0, buf.length, offset);
+    await fd.close();
+    offset = stat.size;
+    const lines = buf.toString("utf8").split(/\r?\n/).filter(Boolean);
+    for (const line of lines) {
+      try {
+        const evt = JSON.parse(line);
+        if (evt.type === "agent-turn-complete") {
+          onTurnComplete(evt);
+        }
+      } catch (err) {
+        addLog(`notify parse error: ${err.message}`);
+      }
+    }
+  }
+
+  const watcher = fs.watch(notifyLog, () => {
+    readNew().catch((err) => addLog(`notify watch error: ${err.message}`));
+  });
+
+  // Also poll every second in case of missed events
+  const interval = setInterval(() => {
+    readNew().catch((err) => addLog(`notify poll error: ${err.message}`));
+  }, 1000);
+
+  return () => {
+    active = false;
+    watcher.close();
+    clearInterval(interval);
+  };
+}
+
+function quoteForStmux(cmd) {
+  return `"${cmd.replace(/(["\\])/g, "\\$1")}"`;
+}
+
+async function runWithTmux({
+  sshPort,
+  keyPath,
+  user,
+  codexArgs,
+  containerName,
+  workspace,
+}) {
+  const remoteCmd = buildRemoteCodexCommand(codexArgs);
+  const sshCmd = [
+    "ssh",
+    ...sshCommonArgs(sshPort, keyPath),
+    "-tt",
+    `${user}@127.0.0.1`,
+    singleQuote(remoteCmd),
+  ].join(" ");
+
+  const { guardDir } = guardPaths(workspace);
+  const gitDir = path.join(guardDir, ".git");
+  const lazygitAvailable =
+    (await commandExists("lazygit")) ||
+    fs.existsSync(path.join(repoRoot, "node_modules", ".bin", "lazygit"));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-tmux-"));
+
+  const lazygitScript = path.join(tmpDir, "lazygit.sh");
+  fs.writeFileSync(
+    lazygitScript,
+    lazygitAvailable
+      ? `#!/usr/bin/env bash\nset -e\nexport GIT_DIR=${gitDir}\nexport GIT_WORK_TREE=${workspace}\nexec lazygit\n`
+      : `#!/usr/bin/env bash\nset -e\necho "lazygit not found on host; install to enable guard UI"\nread -p "Press enter to close"\n`,
+    { mode: 0o755 },
+  );
+
+  const portsScript = path.join(tmpDir, "ports.sh");
+  const portsScriptContent = String.raw`#!/usr/bin/env bash
+set -euo pipefail
+SSH_OPTS=(-p ${sshPort} -i ${keyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes -o ConnectTimeout=20)
+HOST=127.0.0.1
+USER=${user}
+
+while true; do
+  clear
+  echo "safetydex port/tunnel helper (container: ${containerName})"
+  echo "Fetching listening ports..." >&2
+  mapfile -t LINES < <(ssh "\${SSH_OPTS[@]}" "\${USER}@\${HOST}" "ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null" | tail -n +2 || true)
+  if [ "\${#LINES[@]}" -eq 0 ] || { [ "\${#LINES[@]}" -eq 1 ] && [ -z "\${LINES[0]}" ]; }; then
+    echo "No listening TCP ports found."
+    read -p "Press Enter to refresh or q to quit: " ans
+    [ "\${ans:-}" = "q" ] && exit 0
+    continue
+  fi
+  echo
+  printf "%-4s %-8s %-30s %-30s\\n" "#" "Proto" "Local" "Process"
+  PORTS=()
+  PROCS=()
+  i=1
+  for line in "\${LINES[@]}"; do
+    proto=$(echo "$line" | awk '{print $1}')
+    local=$(echo "$line" | awk '{print $4}')
+    proc=$(echo "$line" | awk '{print $NF}')
+    port=\${local##*:}
+    PORTS+=("$port")
+    PROCS+=("$proc")
+    printf "%-4s %-8s %-30s %-30s\\n" "$i" "$proto" "$local" "$proc"
+    i=$((i+1))
+  done
+  echo
+  read -p "Select # to tunnel (empty to refresh, q to quit): " sel
+  [ -z "\${sel:-}" ] && continue
+  [ "\${sel}" = "q" ] && exit 0
+  if ! [[ "$sel" =~ ^[0-9]+$ ]] || [ "$sel" -lt 1 ] || [ "$sel" -gt \${#PORTS[@]} ]; then
+    echo "Invalid selection"; sleep 1; continue
+  fi
+  idx=$((sel-1))
+  rport=\${PORTS[$idx]}
+  proc=\${PROCS[$idx]}
+  read -p "Local port to bind (default \${rport}): " lport
+  lport=\${lport:-$rport}
+  echo "Starting tunnel: localhost:\${lport} -> \${HOST}:\${rport} (\${proc})"
+  ssh "\${SSH_OPTS[@]}" -N -L \${lport}:127.0.0.1:\${rport} \${USER}@\${HOST} >/dev/null 2>&1 &
+  tp=$!
+  echo "Tunnel PID $tp. Ctrl+C to stop this helper; tunnel stays until killed (kill $tp)."
+  read -p "Press Enter to refresh list" _
+done
+`;
+  const portsScriptFixed = portsScriptContent.replace(/\\\${/g, "${");
+  fs.writeFileSync(portsScript, portsScriptFixed, { mode: 0o755 });
+
+  const logsScript = path.join(tmpDir, "logs.sh");
+  fs.writeFileSync(
+    logsScript,
+    `#!/usr/bin/env bash\nexec docker logs -f ${containerName}\n`,
+    { mode: 0o755 },
+  );
+
+  const helpScript = path.join(tmpDir, "help.sh");
+  fs.writeFileSync(
+    helpScript,
+    `#!/usr/bin/env bash\ncat <<'EOF'\nsafetydex tmux controls:\n  Ctrl-g: lazygit on guard repo\n  Ctrl-p: ports/tunnels view\n  Ctrl-l: container logs\n  Ctrl-s: ssh into container tmux (safetydex session)\n  Ctrl-h: this help\n  Ctrl-q: quit session\n\nPress enter to close\nEOF\nread\n`,
+    { mode: 0o755 },
+  );
+
+  const sshTmuxScript = path.join(tmpDir, "ssh-tmux.sh");
+  const sshTmuxContent = [
+    "#!/usr/bin/env bash",
+    "set -e",
+    `SSH_OPTS=(-p ${sshPort} -i ${keyPath} -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes -o ConnectTimeout=20)`,
+    "HOST=127.0.0.1",
+    `USER=${user}`,
+    'exec ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "tmux has-session -t safetydex 2>/dev/null && tmux attach-session -t safetydex || ( tmux new-session -d -s safetydex; tmux set-option -t safetydex status off; tmux bind-key -n C-q detach-client; tmux send-keys -t safetydex:0 \\"alias exit=\'tmux detach\' && clear\\" C-m; tmux attach-session -t safetydex )"',
+  ].join("\n");
+
+  fs.writeFileSync(sshTmuxScript, sshTmuxContent, { mode: 0o755 });
+
+  const confPath = path.join(tmpDir, "tmux.conf");
+  let supportsPopup = false;
+  try {
+    const verOut = await execa("tmux", ["-V"]);
+    const m = verOut.stdout.match(/tmux\\s+(\\d+)\\.(\\d+)/);
+    if (m) {
+      const major = Number(m[1]);
+      const minor = Number(m[2]);
+      supportsPopup = major > 3 || (major === 3 && minor >= 2);
+    }
+  } catch {
+    supportsPopup = false;
+  }
+  const closePopupScript = path.join(tmpDir, "close-popups.sh");
+  fs.writeFileSync(
+    closePopupScript,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      // If any popup panes exist, kill them; otherwise kill the session.
+      'if tmux list-panes -F "#{pane_in_popup}" 2>/dev/null | grep -q "1"; then',
+      '  tmux list-panes -F "#{pane_id} #{pane_in_popup}" 2>/dev/null | awk \'$2==1{print $1}\' | xargs -r -n1 tmux kill-pane -t',
+      "else",
+      "  tmux kill-session",
+      "fi",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+
+  const status = [
+    "set -g status on",
+    'set -g status-right ""',
+    "set -g status-interval 5",
+    "set -g status-left-length 80",
+    "set -g status-right-length 0",
+    'set -g status-left " safetydex | C-g:guard C-p:ports C-l:logs C-s:ssh C-h:help C-q:close/quit | ENTER/Esc exits popup "',
+  ].join("\n");
+
+  const binds = [
+    `bind-key -n C-g display-popup -E -w 90% -h 85% "bash ${lazygitScript}"`,
+    `bind-key -n C-p display-popup -E -w 90% -h 85% "bash ${portsScript}"`,
+    `bind-key -n C-l display-popup -E -w 90% -h 85% "bash ${logsScript}"`,
+    `bind-key -n C-s display-popup -E -w 90% -h 85% "bash ${sshTmuxScript}"`,
+    `bind-key -n C-h display-popup -E -w 70% -h 50% "bash ${helpScript}"`,
+    // Ctrl-q: close any popup; if none are open, quit the session.
+    `bind-key -n C-q run-shell "bash ${closePopupScript}"`,
+    // Escape: close popup; otherwise pass through.
+    "bind-key -n Escape if -F '#{pane_in_popup}' 'kill-pane' 'send-keys Escape'",
+    // Inside popup key-table, ensure close shortcuts always work.
+    "bind-key -T popup C-q kill-pane",
+    "bind-key -T popup Escape kill-pane",
+  ].join("\n");
+
+  const conf = `set -g mouse on\nset -g escape-time 0\n${status}\n${binds}\n`;
+  fs.writeFileSync(confPath, conf, "utf8");
+
+  const sessionName = `safetydex-${Date.now()}`;
+  const socketPath = path.join(tmpDir, "tmux.sock");
+  try {
+    await execa(
+      "tmux",
+      [
+        "-S",
+        socketPath,
+        "-f",
+        confPath,
+        "new-session",
+        "-s",
+        sessionName,
+        sshCmd,
+      ],
+      { stdio: "inherit" },
+    );
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function runWithStmux({
+  sshPort,
+  keyPath,
+  user,
+  codexArgs,
+  containerName,
+  workspace,
+}) {
+  const remoteCmd = buildRemoteCodexCommand(codexArgs);
+  const sshCmd = [
+    "ssh",
+    ...sshCommonArgs(sshPort, keyPath),
+    "-tt",
+    `${user}@127.0.0.1`,
+    singleQuote(remoteCmd),
+  ].join(" ");
+
+  const { guardDir } = guardPaths(workspace);
+  const gitDir = path.join(guardDir, ".git");
+  const lazygitAvailable =
+    (await commandExists("lazygit")) ||
+    fs.existsSync(path.join(repoRoot, "node_modules", ".bin", "lazygit"));
+  const lazygitCmd = lazygitAvailable
+    ? `GIT_DIR=${gitDir} GIT_WORK_TREE=${workspace} lazygit`
+    : `bash -lc 'echo "lazygit not found on host; install to enable guard UI"; read -p "Press enter to close"'`;
+
+  const portsCmd = `bash -lc 'while true; do clear; date; echo ""; echo "Ports for ${containerName}"; docker port ${containerName} || true; echo ""; echo "Containers:"; docker ps --filter name=${containerName}; echo ""; echo "Ctrl+C to close pane"; sleep 3; done'`;
+
+  const spec = `[ [ -s 2/3 ${quoteForStmux(sshCmd)} .. [ ${quoteForStmux(lazygitCmd)} : ${quoteForStmux(portsCmd)} ] ] ]`;
+  const stmuxBin = path.join(repoRoot, "node_modules", ".bin", "stmux");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-stmux-"));
+  const specPath = path.join(tmpDir, "spec.stmux");
+  fs.writeFileSync(specPath, spec, "utf8");
+  try {
+    await execa(stmuxBin, ["-f", specPath], { stdio: "inherit" });
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
 async function ensureImage(imageName, { skipBuild, forceRebuild }) {
-  setStep('image', 'running', imageName);
-  const inspect = await execa('bash', ['-lc', `docker image inspect ${shellQuote(imageName)} >/dev/null 2>&1`], { reject: false });
+  setStep("image", "running", imageName);
+  const inspect = await execa(
+    "bash",
+    ["-lc", `docker image inspect ${shellQuote(imageName)} >/dev/null 2>&1`],
+    { reject: false },
+  );
   if (inspect.exitCode === 0 && !forceRebuild) {
-    setStep('image', 'ok', 'found locally');
+    setStep("image", "ok", "found locally");
     return;
   }
   if (skipBuild) {
-    setStep('image', 'fail', 'missing');
+    setStep("image", "fail", "missing");
     throw new Error(`Image ${imageName} not found and --sd-no-build set.`);
   }
-  addLog(`${forceRebuild ? 'Rebuilding' : 'Building'} image ${imageName} ...`);
-  const build = execa('docker', ['build', '-t', imageName, '.'], { cwd: repoRoot });
-  build.stdout?.on('data', addLog);
-  build.stderr?.on('data', addLog);
+  addLog(`${forceRebuild ? "Rebuilding" : "Building"} image ${imageName} ...`);
+  const build = execa("docker", ["build", "-t", imageName, "."], {
+    cwd: repoRoot,
+  });
+  build.stdout?.on("data", addLog);
+  build.stderr?.on("data", addLog);
   await build;
-  setStep('image', 'ok', forceRebuild ? 'rebuilt' : 'built');
+  setStep("image", "ok", forceRebuild ? "rebuilt" : "built");
 }
 
 async function waitForContainer(name, timeoutMs = 20000) {
   const start = Date.now();
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const res = await execa('bash', ['-lc', `docker inspect -f '{{.State.Running}}' ${shellQuote(name)} 2>/dev/null`], { reject: false });
-    if (res.exitCode === 0 && res.stdout.trim() === 'true') return;
-    if (Date.now() - start > timeoutMs) throw new Error('Container did not reach running state');
+    const res = await execa(
+      "bash",
+      [
+        "-lc",
+        `docker inspect -f '{{.State.Running}}' ${shellQuote(name)} 2>/dev/null`,
+      ],
+      { reject: false },
+    );
+    if (res.exitCode === 0 && res.stdout.trim() === "true") return;
+    if (Date.now() - start > timeoutMs)
+      throw new Error("Container did not reach running state");
     await delay(300);
   }
 }
@@ -261,14 +722,14 @@ async function findOpenPort(preferred = DEFAULT_PORT, maxAttempts = 20) {
     const available = await new Promise((resolve) => {
       const srv = net.createServer();
       srv.unref();
-      srv.on('error', () => resolve(false));
-      srv.listen(candidate, '127.0.0.1', () => {
+      srv.on("error", () => resolve(false));
+      srv.listen(candidate, "127.0.0.1", () => {
         srv.close(() => resolve(true));
       });
     });
     if (available) return candidate;
   }
-  throw new Error('Unable to find an open port for SSH');
+  throw new Error("Unable to find an open port for SSH");
 }
 
 async function startContainer(opts) {
@@ -281,75 +742,89 @@ async function startContainer(opts) {
     user,
     password,
     hostUid,
-    hostGid
+    hostGid,
+    extraMounts = [],
   } = opts;
 
-  setStep('container', 'running', `${name} @ ${sshPort}`);
+  setStep("container", "running", `${name} @ ${sshPort}`);
 
   // Remove any stale container with the same name.
-  await execa('bash', ['-lc', `docker rm -f ${shellQuote(name)} >/dev/null 2>&1 || true`]);
+  await execa("bash", [
+    "-lc",
+    `docker rm -f ${shellQuote(name)} >/dev/null 2>&1 || true`,
+  ]);
 
   const args = [
-    'run',
-    '-d',
-    '--rm',
-    '--name',
+    "run",
+    "-d",
+    "--rm",
+    "--name",
     name,
-    '--hostname',
-    'safetydex',
-    '--init',
-    '-p',
+    "--hostname",
+    "safetydex",
+    "--init",
+    "-p",
     `${sshPort}:22`,
-    '-v',
+    "-v",
     `${workspace}:/workspace`,
-    '-v',
+    "-v",
     `${codexDir}:/home/${user}/.codex`,
-    '-e',
+    "-e",
     `HOST_UID=${hostUid}`,
-    '-e',
+    "-e",
     `HOST_GID=${hostGid}`,
-    '-e',
+    "-e",
     `CONTAINER_USER=${user}`,
-    '-e',
+    "-e",
     `CONTAINER_PASSWORD=${password}`,
-    '-e',
-    'WORKDIR=/workspace',
-    image
+    "-e",
+    "WORKDIR=/workspace",
+    image,
   ];
 
-  const run = execa('docker', args);
-  run.stdout?.on('data', addLog);
-  run.stderr?.on('data', addLog);
+  for (const m of extraMounts) {
+    args.splice(args.length - 1, 0, "-v", m);
+  }
+
+  const run = execa("docker", args);
+  run.stdout?.on("data", addLog);
+  run.stderr?.on("data", addLog);
   const { stdout } = await run;
   const containerId = stdout.trim();
 
   await waitForContainer(name);
-  setStep('container', 'ok', containerId.slice(0, 12));
+  setStep("container", "ok", containerId.slice(0, 12));
   return containerId;
 }
 
 async function pickHostKey() {
   const candidates = [
-    path.join(os.homedir(), '.ssh', 'id_ed25519'),
-    path.join(os.homedir(), '.ssh', 'id_rsa')
+    path.join(os.homedir(), ".ssh", "id_ed25519"),
+    path.join(os.homedir(), ".ssh", "id_rsa"),
   ];
 
   for (const key of candidates) {
     if (fs.existsSync(key) && fs.existsSync(`${key}.pub`)) {
-      const publicKey = fs.readFileSync(`${key}.pub`, 'utf8').trim();
+      const publicKey = fs.readFileSync(`${key}.pub`, "utf8").trim();
       return { privateKey: key, publicKey, generated: false, cleanup: null };
     }
   }
 
-  if (!(await commandExists('ssh-keygen'))) {
-    throw new Error('No SSH key found and ssh-keygen is not available to create one.');
+  if (!(await commandExists("ssh-keygen"))) {
+    throw new Error(
+      "No SSH key found and ssh-keygen is not available to create one.",
+    );
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'safetydex-key-'));
-  const keyPath = path.join(tmpDir, 'id_ed25519');
-  const comment = `safetydex-${randomBytes(4).toString('hex')}`;
-  await execa('ssh-keygen', ['-t', 'ed25519', '-N', '', '-C', comment, '-f', keyPath], { stdio: 'ignore' });
-  const publicKey = fs.readFileSync(`${keyPath}.pub`, 'utf8').trim();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-key-"));
+  const keyPath = path.join(tmpDir, "id_ed25519");
+  const comment = `safetydex-${randomBytes(4).toString("hex")}`;
+  await execa(
+    "ssh-keygen",
+    ["-t", "ed25519", "-N", "", "-C", comment, "-f", keyPath],
+    { stdio: "ignore" },
+  );
+  const publicKey = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
   const cleanup = () => {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -360,13 +835,35 @@ async function pickHostKey() {
   return { privateKey: keyPath, publicKey, generated: true, cleanup };
 }
 
-async function injectAuthorizedKey(containerName, user, publicKey, hostUid, hostGid) {
+async function injectAuthorizedKey(
+  containerName,
+  user,
+  publicKey,
+  hostUid,
+  hostGid,
+) {
   const authTemp = path.join(os.tmpdir(), `safetydex-auth-${Date.now()}.txt`);
-  fs.writeFileSync(authTemp, `${publicKey}\n`, 'utf8');
+  fs.writeFileSync(authTemp, `${publicKey}\n`, "utf8");
 
-  await execa('docker', ['exec', containerName, 'bash', '-lc', `mkdir -p /home/${shellQuote(user)}/.ssh`]);
-  await execa('docker', ['cp', authTemp, `${containerName}:/home/${user}/.ssh/authorized_keys`]);
-  await execa('docker', ['exec', containerName, 'bash', '-lc', `chown -R ${hostUid}:${hostGid} /home/${shellQuote(user)}/.ssh && chmod 700 /home/${shellQuote(user)}/.ssh && chmod 600 /home/${shellQuote(user)}/.ssh/authorized_keys`]);
+  await execa("docker", [
+    "exec",
+    containerName,
+    "bash",
+    "-lc",
+    `mkdir -p /home/${shellQuote(user)}/.ssh`,
+  ]);
+  await execa("docker", [
+    "cp",
+    authTemp,
+    `${containerName}:/home/${user}/.ssh/authorized_keys`,
+  ]);
+  await execa("docker", [
+    "exec",
+    containerName,
+    "bash",
+    "-lc",
+    `chown -R ${hostUid}:${hostGid} /home/${shellQuote(user)}/.ssh && chmod 700 /home/${shellQuote(user)}/.ssh && chmod 600 /home/${shellQuote(user)}/.ssh/authorized_keys`,
+  ]);
   fs.rmSync(authTemp, { force: true });
 }
 
@@ -374,85 +871,113 @@ async function waitForSshPort(port, timeoutMs = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const ok = await new Promise((resolve) => {
-      const socket = net.connect(port, '127.0.0.1');
-      socket.on('connect', () => {
+      const socket = net.connect(port, "127.0.0.1");
+      socket.on("connect", () => {
         socket.end();
         resolve(true);
       });
-      socket.on('error', () => resolve(false));
+      socket.on("error", () => resolve(false));
     });
     if (ok) return;
     await delay(300);
   }
-  throw new Error('Timed out waiting for SSH to become ready');
+  throw new Error("Timed out waiting for SSH to become ready");
 }
 
 function sshCommonArgs(sshPort, keyPath) {
   return [
-    '-p',
+    "-p",
     String(sshPort),
-    '-i',
+    "-i",
     keyPath,
-    '-o',
-    'StrictHostKeyChecking=no',
-    '-o',
-    'UserKnownHostsFile=/dev/null',
-    '-o',
-    'GlobalKnownHostsFile=/dev/null',
-    '-o',
-    'LogLevel=ERROR',
-    '-o',
-    'IdentitiesOnly=yes',
-    '-o',
-    `ConnectTimeout=${Math.ceil(SSH_CONNECT_TIMEOUT / 1000)}`
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    "-o",
+    "GlobalKnownHostsFile=/dev/null",
+    "-o",
+    "LogLevel=ERROR",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    `ConnectTimeout=${Math.ceil(SSH_CONNECT_TIMEOUT / 1000)}`,
   ];
 }
 
+function buildRemoteCodexCommand(codexArgs) {
+  const defaultFlags = ["--yolo", "--search"];
+  const mergedArgs = [...defaultFlags, ...codexArgs];
+  const codexCmd = mergedArgs.length
+    ? `codex ${mergedArgs.map(shellQuote).join(" ")}`
+    : "codex";
+  return `cd /workspace && echo "[Running inside container - $(hostname)]" && ${codexCmd}`;
+}
+
+function singleQuote(str) {
+  return `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
 function tailLogs(containerName) {
-  const proc = execa('docker', ['logs', '-f', '--tail', '50', containerName]);
-  proc.stdout?.on('data', addLog);
-  proc.stderr?.on('data', addLog);
+  const proc = execa("docker", ["logs", "-f", "--tail", "50", containerName]);
+  proc.stdout?.on("data", addLog);
+  proc.stderr?.on("data", addLog);
   return proc;
 }
 
 async function verifySsh({ user, sshPort, keyPath }) {
   const baseArgs = [
     ...sshCommonArgs(sshPort, keyPath),
-    '-o',
-    'BatchMode=yes',
+    "-o",
+    "BatchMode=yes",
     `${user}@127.0.0.1`,
-    'true'
+    "true",
   ];
 
   let lastErr = null;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
-    const res = await execa('ssh', baseArgs, { stdio: 'pipe', reject: false });
+    const res = await execa("ssh", baseArgs, { stdio: "pipe", reject: false });
     if (res.exitCode === 0) return;
-    lastErr = res.stderr || res.stdout || `ssh auth failed (attempt ${attempt})`;
+    lastErr =
+      res.stderr || res.stdout || `ssh auth failed (attempt ${attempt})`;
     addLog(lastErr);
     await delay(350);
   }
-  throw new Error(`SSH authentication failed after retries. Last error: ${lastErr}`);
+  throw new Error(
+    `SSH authentication failed after retries. Last error: ${lastErr}`,
+  );
 }
 
 async function ensureCodexBinary(containerName) {
-  const res = await execa('docker', ['exec', containerName, 'bash', '-lc', 'command -v codex >/dev/null 2>&1'], { reject: false });
+  const res = await execa(
+    "docker",
+    ["exec", containerName, "bash", "-lc", "command -v codex >/dev/null 2>&1"],
+    { reject: false },
+  );
   if (res.exitCode !== 0) {
-    throw new Error('codex binary not found inside container. Install codex in the sandbox first.');
+    throw new Error(
+      "codex binary not found inside container. Install codex in the sandbox first.",
+    );
   }
 }
 
 async function launchCodex({ user, sshPort, keyPath, codexArgs }) {
-  const defaultFlags = ['--yolo', '--search'];
-  const mergedArgs = [...defaultFlags, ...codexArgs];
-  const codexCmd = mergedArgs.length ? `codex ${mergedArgs.map(shellQuote).join(' ')}` : 'codex';
-  const remote = `cd /workspace && ${codexCmd}`;
-  const args = [...sshCommonArgs(sshPort, keyPath), '-tt', `${user}@127.0.0.1`, remote];
-  await execa('ssh', args, { stdio: 'inherit' });
+  const remote = buildRemoteCodexCommand(codexArgs);
+  const args = [
+    ...sshCommonArgs(sshPort, keyPath),
+    "-tt",
+    `${user}@127.0.0.1`,
+    remote,
+  ];
+  await execa("ssh", args, { stdio: "inherit" });
 }
 
 async function stopContainer(name) {
-  await execa('bash', ['-lc', `docker stop ${shellQuote(name)} >/dev/null 2>&1 || true`], { reject: false });
+  await execa(
+    "bash",
+    ["-lc", `docker stop ${shellQuote(name)} >/dev/null 2>&1 || true`],
+    { reject: false },
+  );
 }
 
 async function main() {
@@ -463,7 +988,7 @@ async function main() {
   }
 
   const workspace = path.resolve(process.cwd());
-  const codexDir = path.join(os.homedir(), '.codex');
+  const codexDir = path.join(os.homedir(), ".codex");
   fs.mkdirSync(codexDir, { recursive: true });
 
   if (opts.editDockerfile) {
@@ -471,41 +996,63 @@ async function main() {
     return;
   }
 
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : 1000;
-  const hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+  const hostUid =
+    typeof process.getuid === "function" ? process.getuid() : 1000;
+  const hostGid =
+    typeof process.getgid === "function" ? process.getgid() : 1000;
   const sshPort = opts.port || (await findOpenPort(DEFAULT_PORT));
   const containerName = opts.name || DEFAULT_NAME;
   const image = opts.image || DEFAULT_IMAGE;
 
   if (opts.dryRun) {
-    console.log('Dry run — nothing started.');
+    console.log("Dry run — nothing started.");
     console.log(`Image: ${image}`);
     console.log(`Container: ${containerName}`);
     console.log(`Workspace: ${workspace}`);
     console.log(`SSH port: ${sshPort}`);
-    console.log(`Codex args: ${codexArgs.join(' ') || '(none)'}`);
+    console.log(`Codex args: ${codexArgs.join(" ") || "(none)"}`);
     return;
   }
 
   const cleanups = [];
   let logTail;
+  let stopNotify = null;
+  const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-mask-"));
+  cleanups.push(() => {
+    try {
+      fs.rmSync(maskDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
 
   const handleExit = async (signal) => {
     stopRenderLoop();
-    if (logTail) logTail.kill('SIGTERM');
+    if (logTail) logTail.kill("SIGTERM");
+    if (stopNotify) stopNotify();
     await stopContainer(containerName);
     cleanups.forEach((fn) => fn && fn());
     if (signal) process.exit(1);
   };
 
-  process.on('SIGINT', () => handleExit('SIGINT'));
-  process.on('SIGTERM', () => handleExit('SIGTERM'));
+  process.on("SIGINT", () => handleExit("SIGINT"));
+  process.on("SIGTERM", () => handleExit("SIGTERM"));
 
   startRenderLoop();
 
   try {
     await ensureDocker();
-    await ensureImage(image, { skipBuild: opts.skipBuild, forceRebuild: opts.forceRebuild });
+    await ensureImage(image, {
+      skipBuild: opts.skipBuild,
+      forceRebuild: opts.forceRebuild,
+    });
+
+    if (opts.guard) {
+      await ensureGuardRepo(workspace);
+      await ensureNotifyArtifacts(workspace);
+      await appendNotifyConfig(workspace);
+      await createCheckpoint(workspace, "safetydex start");
+    }
 
     await startContainer({
       name: containerName,
@@ -516,43 +1063,122 @@ async function main() {
       user: DEFAULT_USER,
       password: DEFAULT_PASSWORD,
       hostUid,
-      hostGid
+      hostGid,
+      extraMounts: [`${maskDir}:/workspace/${GUARD_DIRNAME}`],
     });
 
     logTail = tailLogs(containerName);
 
-    setStep('keys', 'running', 'copying');
+    if (opts.guard) {
+      stopNotify = await startNotifyWatcher(workspace, async () => {
+        await createCheckpoint(workspace, "codex turn complete");
+      });
+    }
+
+    setStep("keys", "running", "copying");
     const keyInfo = await pickHostKey();
     if (keyInfo.cleanup) cleanups.push(keyInfo.cleanup);
-    await injectAuthorizedKey(containerName, DEFAULT_USER, keyInfo.publicKey, hostUid, hostGid);
-    setStep('keys', 'ok', keyInfo.generated ? 'temp key' : 'host key');
+    await injectAuthorizedKey(
+      containerName,
+      DEFAULT_USER,
+      keyInfo.publicKey,
+      hostUid,
+      hostGid,
+    );
+    setStep("keys", "ok", keyInfo.generated ? "temp key" : "host key");
 
-    setStep('ssh', 'running', `127.0.0.1:${sshPort}`);
+    setStep("ssh", "running", `127.0.0.1:${sshPort}`);
     await waitForSshPort(sshPort);
-    await verifySsh({ user: DEFAULT_USER, sshPort, keyPath: keyInfo.privateKey });
-    setStep('ssh', 'ok');
+    await verifySsh({
+      user: DEFAULT_USER,
+      sshPort,
+      keyPath: keyInfo.privateKey,
+    });
+    setStep("ssh", "ok");
 
-    setStep('codex', 'running', codexArgs.join(' ') || 'codex');
+    setStep("codex", "running", codexArgs.join(" ") || "codex");
     try {
       await ensureCodexBinary(containerName);
     } catch (checkErr) {
-      setStep('codex', 'fail', 'missing binary');
+      setStep("codex", "fail", "missing binary");
       stopRenderLoop();
       console.error(chalk.red(checkErr.message));
-      console.error(chalk.yellow('Next steps:'));
+      console.error(chalk.yellow("Next steps:"));
       console.error(`  docker exec -it ${containerName} bash`);
-      console.error('  # install codex inside the container, then re-run safetydex');
-      console.error(chalk.gray(`Container left running: ${containerName} (ssh -p ${sshPort} ${DEFAULT_USER}@127.0.0.1)`));
+      console.error(
+        "  # install codex inside the container, then re-run safetydex",
+      );
+      console.error(
+        chalk.gray(
+          `Container left running: ${containerName} (ssh -p ${sshPort} ${DEFAULT_USER}@127.0.0.1)`,
+        ),
+      );
       // Leave container up for manual install; do not stop here.
       return;
     }
     render();
     stopRenderLoop();
-    console.log(chalk.cyan(`Connecting to ${DEFAULT_USER}@127.0.0.1:${sshPort} ...`));
-    await launchCodex({ user: DEFAULT_USER, sshPort, keyPath: keyInfo.privateKey, codexArgs });
-    setStep('codex', 'ok');
+
+    const wrapMode = (opts.wrap || "tmux").toLowerCase();
+    const stmuxAvail = hasLocalStmux() || (await commandExists("stmux"));
+    const tmuxAvail = await commandExists("tmux");
+    const useStmux =
+      wrapMode === "stmux" || (wrapMode === "auto" && stmuxAvail && !tmuxAvail);
+    const useTmux = wrapMode === "tmux" || (wrapMode === "auto" && tmuxAvail);
+
+    console.log(
+      chalk.cyan(`Connecting to ${DEFAULT_USER}@127.0.0.1:${sshPort} ...`),
+    );
+    let ran = false;
+    if (useTmux) {
+      addLog("tmux hotkeys: g=guard p=ports l=logs h=help q=quit");
+      try {
+        await runWithTmux({
+          user: DEFAULT_USER,
+          sshPort,
+          keyPath: keyInfo.privateKey,
+          codexArgs,
+          containerName,
+          workspace,
+        });
+        ran = true;
+      } catch (wrapErr) {
+        addLog(`tmux failed: ${wrapErr.message}`);
+        console.error(chalk.yellow("tmux failed, falling back to plain ssh"));
+      }
+    }
+    if (!ran && useStmux) {
+      addLog("stmux layout active (codex / lazygit / ports)");
+      try {
+        await runWithStmux({
+          user: DEFAULT_USER,
+          sshPort,
+          keyPath: keyInfo.privateKey,
+          codexArgs,
+          containerName,
+          workspace,
+        });
+        ran = true;
+      } catch (wrapErr) {
+        addLog(`stmux failed: ${wrapErr.message}`);
+        console.error(chalk.yellow("stmux failed, falling back to plain ssh"));
+      }
+    }
+    if (!ran) {
+      if (wrapMode === "tmux")
+        addLog("tmux not found on host. Install tmux or use --sd-wrap=none");
+      await launchCodex({
+        user: DEFAULT_USER,
+        sshPort,
+        keyPath: keyInfo.privateKey,
+        codexArgs,
+      });
+    }
+    setStep("codex", "ok");
+    await handleExit();
+    return;
   } catch (err) {
-    setStep('codex', 'fail', err.message);
+    setStep("codex", "fail", err.message);
     stopRenderLoop();
     console.error(chalk.red(err.message));
     await handleExit();
@@ -563,9 +1189,13 @@ async function main() {
   if (!opts.keep) {
     await stopContainer(containerName);
   } else {
-    console.log(chalk.yellow(`Container left running: ${containerName} (ssh on ${sshPort})`));
+    console.log(
+      chalk.yellow(
+        `Container left running: ${containerName} (ssh on ${sshPort})`,
+      ),
+    );
   }
-  if (logTail) logTail.kill('SIGTERM');
+  if (logTail) logTail.kill("SIGTERM");
   cleanups.forEach((fn) => fn && fn());
 }
 

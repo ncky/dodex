@@ -4,18 +4,19 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      ca-certificates \
-      curl \
-      git \
-      gnupg \
-      openssh-server \
-      sudo \
-      python3 \
-      python3-venv \
-      python3-pip \
-      pipx \
-      bash \
-      build-essential && \
+    ca-certificates \
+    curl \
+    git \
+    gnupg \
+    openssh-server \
+    sudo \
+    python3 \
+    python3-venv \
+    python3-pip \
+    pipx \
+    bash \
+    tmux \
+    build-essential && \
     curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
     apt-get install -y --no-install-recommends nodejs && \
     npm install -g @openai/codex && \

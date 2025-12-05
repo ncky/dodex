@@ -58,6 +58,22 @@ EOF
 fi
 chown -R "${USER_NAME}:${HOST_GID}" "${CONFIG_DIR}"
 
+# Ensure notify script exists inside workspace (host-mounted)
+SAFETYDEX_DIR="/workspace/.safetydex"
+NOTIFY_LOG="${SAFETYDEX_DIR}/notify.log"
+NOTIFY_SCRIPT="${SAFETYDEX_DIR}/notify.sh"
+mkdir -p "${SAFETYDEX_DIR}"
+if [ ! -f "${NOTIFY_SCRIPT}" ]; then
+cat <<'EOF' > "${NOTIFY_SCRIPT}"
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$1" >> /workspace/.safetydex/notify.log
+EOF
+  chmod +x "${NOTIFY_SCRIPT}"
+fi
+touch "${NOTIFY_LOG}"
+chown -R "${USER_NAME}:${HOST_GID}" "${SAFETYDEX_DIR}"
+
 export HOME="/home/${USER_NAME}"
 cd "${WORKDIR}"
 
