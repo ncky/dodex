@@ -49,6 +49,14 @@ function hasLocalStmux() {
 }
 
 const LOG_FILE = path.join(repoRoot, "dodex.log");
+let tmuxSocketPath = null;
+let codexPaneTarget = null;
+let afkMode = false;
+let afkStart = null;
+let afkSendCount = 0;
+let afkInterval = null;
+let afkPaneId = null;
+let afkTicker = null;
 
 const state = {
   steps: [
@@ -93,11 +101,72 @@ function addLog(line) {
   }
 }
 
+async function tmuxSendMessage(message) {
+  if (!tmuxSocketPath || !codexPaneTarget) {
+    addLog("afk send skipped: no tmux target");
+    return;
+  }
+  try {
+    // Send literal text, then Enter.
+    await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "send-keys",
+      "-t",
+      codexPaneTarget,
+      "-l",
+      message,
+    ]);
+    await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "send-keys",
+      "-t",
+      codexPaneTarget,
+      "C-m",
+    ]);
+    addLog(`afk send -> ${message}`);
+  } catch (err) {
+    addLog(`afk send failed: ${err.message}`);
+  }
+}
+
 function codexDotSpinner(startTimeMs) {
   // Based on the Codex TUI blink-dot spinner: toggles a filled/dim dot every ~600ms.
   const elapsedMs = Date.now() - startTimeMs;
   const blinkOn = Math.floor(elapsedMs / BLINK_MS) % 2 === 0;
   return blinkOn ? chalk.cyan("•") : chalk.dim("◦");
+}
+
+function formatDuration(ms) {
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600)
+    .toString()
+    .padStart(2, "0");
+  const m = Math.floor((total % 3600) / 60)
+    .toString()
+    .padStart(2, "0");
+  const s = (total % 60).toString().padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+async function updateAfkStatusLine() {
+  if (!tmuxSocketPath) return;
+  const right = afkMode
+    ? ` AFK ${formatDuration(Date.now() - (afkStart || Date.now()))} sent:${afkSendCount} `
+    : "";
+  try {
+    await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "set-option",
+      "-g",
+      "status-right",
+      right,
+    ]);
+  } catch {
+    /* ignore */
+  }
 }
 
 function formatStep(step) {
@@ -130,6 +199,29 @@ function startRenderLoop() {
   }, REFRESH_MS);
 }
 
+// AFK flag is stored as a tmux user option (@dodex_afk) and polled from node.
+function setAfk(on) {
+  afkMode = on;
+  if (on) {
+    afkStart = Date.now();
+    afkSendCount = 0;
+    if (afkInterval) clearInterval(afkInterval);
+    afkInterval = setInterval(() => {
+      updateAfkStatusLine();
+      renderAfkPane();
+    }, 1000);
+    renderAfkPane(true);
+  } else {
+    afkStart = null;
+    afkSendCount = 0;
+    if (afkInterval) clearInterval(afkInterval);
+    afkInterval = null;
+    closeAfkPane();
+  }
+  updateAfkStatusLine();
+  addLog(`afk ${on ? "ON" : "OFF"}`);
+}
+
 function stopRenderLoop() {
   if (state.timer) clearInterval(state.timer);
   state.timer = null;
@@ -150,6 +242,66 @@ function splitMessage(msg) {
   const title = (lines[0] || "").trim() || "codex turn complete";
   const body = lines.slice(1).join("\n").trim();
   return { title, body };
+}
+
+async function renderAfkPane(force = false) {
+  if (!tmuxSocketPath) return;
+  if (!afkMode) {
+    await closeAfkPane();
+    return;
+  }
+  const elapsed = afkStart ? formatDuration(Date.now() - afkStart) : "00:00:00";
+  const msg = `AFK MODE\\nTime: ${elapsed}\\nSent: ${afkSendCount}\\nCtrl+A to toggle`;
+  // If pane exists, update by killing and recreating (simpler and robust).
+  if (afkPaneId) {
+    try {
+      await execa("tmux", ["-S", tmuxSocketPath, "kill-pane", "-t", afkPaneId]);
+    } catch {
+      /* ignore */
+    }
+    afkPaneId = null;
+  }
+  try {
+    const out = await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "display-popup",
+      "-d",
+      ".", // stay in same cwd
+      "-x",
+      "R",
+      "-y",
+      "1",
+      "-w",
+      "25",
+      "-h",
+      "6",
+      "-E",
+      `printf '${msg.replace(/'/g, "'\\''")}'`,
+    ]);
+    // tmux display-popup doesn't return pane id; try to capture last popup pane.
+    const paneOut = await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "display-message",
+      "-p",
+      "#{pane_id}",
+    ]);
+    afkPaneId = paneOut.stdout.trim();
+  } catch (err) {
+    addLog(`afk pane error: ${err.message}`);
+  }
+}
+
+async function closeAfkPane() {
+  if (!tmuxSocketPath || !afkPaneId) return;
+  try {
+    await execa("tmux", ["-S", tmuxSocketPath, "kill-pane", "-t", afkPaneId]);
+  } catch {
+    /* ignore */
+  } finally {
+    afkPaneId = null;
+  }
 }
 
 function shellQuote(arg) {
@@ -540,15 +692,25 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
     for (const line of lines) {
       try {
         const evt = JSON.parse(line);
-        if (evt.type === "agent-turn-complete") {
-          const last =
-            evt["last-assistant-message"] ||
-            evt["last_assistant_message"] ||
-            "";
-          const { title, body } = splitMessage(last);
-          addLog(`notify (${reason}): ${title}`);
-          onTurnComplete(title, body);
+    if (evt.type === "agent-turn-complete") {
+      const last =
+        evt["last-assistant-message"] ||
+        evt["last_assistant_message"] ||
+        "";
+      const { title, body } = splitMessage(last);
+      addLog(`notify (${reason}): ${title}`);
+      onTurnComplete(title, body);
+      readAfkFlagOnce().then((flag) => {
+        if (flag) {
+          tmuxSendMessage("continue working on that")
+            .then(() => {
+              afkSendCount += 1;
+              updateAfkStatusLine();
+            })
+            .catch(() => {});
         }
+      });
+    }
       } catch (err) {
         addLog(`notify parse error: ${err.message}`);
       }
@@ -575,6 +737,40 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
 
 function quoteForStmux(cmd) {
   return `"${cmd.replace(/(["\\])/g, "\\$1")}"`;
+}
+
+async function captureCodexPaneTarget(socketPath, sessionName) {
+  try {
+    const out = await execa("tmux", [
+      "-S",
+      socketPath,
+      "display-message",
+      "-p",
+      "#{session_name}:#{window_index}.#{pane_index}",
+    ]);
+    codexPaneTarget = out.stdout.trim();
+    addLog(`codex pane: ${codexPaneTarget}`);
+  } catch (err) {
+    addLog(`codex pane capture failed: ${err.message}`);
+  }
+}
+
+async function readAfkFlagOnce() {
+  if (!tmuxSocketPath) return afkMode;
+  try {
+    const res = await execa("tmux", [
+      "-S",
+      tmuxSocketPath,
+      "show-options",
+      "-gqv",
+      "@dodex_afk",
+    ]);
+    const flag = res.stdout.trim() === "on";
+    if (flag !== afkMode) setAfk(flag);
+    return flag;
+  } catch {
+    return afkMode;
+  }
 }
 
 async function runWithTmux({
@@ -736,6 +932,8 @@ done
     `bind-key -n C-l display-popup -E -w 90% -h 85% "bash ${logsScript}"`,
     `bind-key -n C-s display-popup -E -w 90% -h 85% "bash ${sshTmuxScript}"`,
     `bind-key -n C-h display-popup -E -w 70% -h 50% "bash ${helpScript}"`,
+    // Ctrl-a: toggle AFK mode via tmux user option @dodex_afk.
+    `bind-key -n C-a run-shell "if [ \\\"$(tmux show-options -gqv @dodex_afk)\\\" = \\\"on\\\" ]; then tmux set -gu @dodex_afk; tmux display-message 'AFK OFF'; else tmux set -g @dodex_afk on; tmux display-message 'AFK ON'; fi"`,
     // Ctrl-q: close any popup; if none are open, quit the session.
     `bind-key -n C-q run-shell "bash ${closePopupScript}"`,
     // Escape: close popup; otherwise pass through.
@@ -750,8 +948,9 @@ done
 
   const sessionName = `dodex-${Date.now()}`;
   const socketPath = path.join(tmpDir, "tmux.sock");
+  tmuxSocketPath = socketPath;
   try {
-    await execa(
+    const tmuxProc = execa(
       "tmux",
       [
         "-S",
@@ -765,6 +964,16 @@ done
       ],
       { stdio: "inherit" },
     );
+    tmuxProc.on("exit", () => {
+      tmuxSocketPath = null;
+      codexPaneTarget = null;
+      afkMode = false;
+    });
+    // Give tmux a moment, then capture Codex pane target.
+    setTimeout(() => {
+      captureCodexPaneTarget(socketPath, sessionName).catch(() => {});
+    }, 500);
+    await tmuxProc;
   } finally {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
