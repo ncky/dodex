@@ -144,6 +144,14 @@ function summarizeMessage(msg) {
   return clean.length > 72 ? `${clean.slice(0, 69)}…` : clean;
 }
 
+function splitMessage(msg) {
+  if (!msg) return { title: "codex turn complete", body: "" };
+  const lines = msg.split(/\r?\n/);
+  const title = (lines[0] || "").trim() || "codex turn complete";
+  const body = lines.slice(1).join("\n").trim();
+  return { title, body };
+}
+
 function shellQuote(arg) {
   if (arg === undefined || arg === null) return "";
   if (/^[A-Za-z0-9._-]+$/.test(arg)) return arg;
@@ -344,7 +352,7 @@ async function ensureGuardRepo(workspace) {
   return { guardDir, gitDir };
 }
 
-async function createCheckpoint(workspace, message) {
+async function createCheckpoint(workspace, title, body = "") {
   const { guardDir } = await ensureGuardRepo(workspace);
   try {
     // Force-add notify log even if globally ignored.
@@ -361,10 +369,14 @@ async function createCheckpoint(workspace, message) {
     addLog(`guard status: ${status.stdout.trim() || "clean"}`);
     if ((status.stdout || "").trim().length === 0) return;
     await execa("git", ["-C", guardDir, "add", "-A"], { stdio: "pipe" });
-    const commitMsg = message || `checkpoint ${new Date().toISOString()}`;
+    const commitMsg = title || `checkpoint ${new Date().toISOString()}`;
+    const commitArgs =
+      body && body.trim().length
+        ? ["-C", guardDir, "commit", "-m", commitMsg, "-m", body]
+        : ["-C", guardDir, "commit", "-m", commitMsg];
     const commit = await execa(
       "git",
-      ["-C", guardDir, "commit", "-m", commitMsg],
+      commitArgs,
       {
         stdio: "pipe",
         reject: false,
@@ -533,9 +545,9 @@ async function startNotifyWatcher(workspace, onTurnComplete) {
             evt["last-assistant-message"] ||
             evt["last_assistant_message"] ||
             "";
-          const summary = summarizeMessage(last);
-          addLog(`notify (${reason}): ${summary}`);
-          onTurnComplete(summary);
+          const { title, body } = splitMessage(last);
+          addLog(`notify (${reason}): ${title}`);
+          onTurnComplete(title, body);
         }
       } catch (err) {
         addLog(`notify parse error: ${err.message}`);
@@ -1213,9 +1225,16 @@ async function main() {
     logTail = tailLogs(containerName);
 
     if (opts.guard) {
-      stopNotify = await startNotifyWatcher(workspace, async (summary) => {
-        await createCheckpoint(workspace, summary || "codex turn complete");
-      });
+      stopNotify = await startNotifyWatcher(
+        workspace,
+        async (title, body = "") => {
+          await createCheckpoint(
+            workspace,
+            title || "codex turn complete",
+            body,
+          );
+        },
+      );
     }
 
     setStep("keys", "running", "copying");
