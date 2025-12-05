@@ -18,6 +18,7 @@ RUN apt-get update && \
       build-essential && \
     curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
     apt-get install -y --no-install-recommends nodejs && \
+    npm install -g @openai/codex && \
     rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /var/run/sshd /opt/safetydex
@@ -26,6 +27,7 @@ COPY entrypoint.sh /opt/safetydex/entrypoint.sh
 RUN chmod +x /opt/safetydex/entrypoint.sh
 
 ENV LANG=C.UTF-8
+ENV NODE_NO_WARNINGS=1
 ENV PATH="/root/.local/bin:${PATH}"
 
 EXPOSE 22

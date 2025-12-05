@@ -30,9 +30,11 @@ fi
 # SSHD config tweaks
 sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config
 sed -i 's/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
+sed -i 's/^#\?PubkeyAuthentication .*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
 grep -q '^ClientAliveInterval' /etc/ssh/sshd_config || echo 'ClientAliveInterval 60' >> /etc/ssh/sshd_config
 grep -q '^ClientAliveCountMax' /etc/ssh/sshd_config || echo 'ClientAliveCountMax 5' >> /etc/ssh/sshd_config
 grep -q '^AllowUsers' /etc/ssh/sshd_config || echo "AllowUsers ${USER_NAME}" >> /etc/ssh/sshd_config
+grep -q '^LogLevel' /etc/ssh/sshd_config || echo 'LogLevel VERBOSE' >> /etc/ssh/sshd_config
 
 mkdir -p "${WORKDIR}"
 chown -R "${USER_NAME}:${HOST_GID}" "${WORKDIR}"
@@ -40,6 +42,21 @@ chown -R "${USER_NAME}:${HOST_GID}" "${WORKDIR}"
 if [ -d "/home/${USER_NAME}/.codex" ]; then
   chown -R "${USER_NAME}:${HOST_GID}" "/home/${USER_NAME}/.codex"
 fi
+
+# Ensure config.toml exists and contains trusted project settings for /workspace.
+CONFIG_DIR="/home/${USER_NAME}/.codex"
+CONFIG_FILE="${CONFIG_DIR}/config.toml"
+mkdir -p "${CONFIG_DIR}"
+touch "${CONFIG_FILE}"
+if ! grep -q 'projects.\"/workspace\"' "${CONFIG_FILE}"; then
+  cat <<'EOF' >> "${CONFIG_FILE}"
+[projects."/workspace"]
+trust_level = "trusted"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+EOF
+fi
+chown -R "${USER_NAME}:${HOST_GID}" "${CONFIG_DIR}"
 
 export HOME="/home/${USER_NAME}"
 cd "${WORKDIR}"

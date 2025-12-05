@@ -1,6 +1,6 @@
 # Safetydex
 
-Run `codex` inside an isolated Ubuntu container with one command. `safetydex` builds/starts a default sandbox, streams the Docker logs in a small TUI while it boots, injects your SSH key, then opens an SSH session that immediately runs `codex` with your flags. When you exit, the container stops and the workspace mount is cleaned up.
+Run `codex` inside an isolated Ubuntu container with one command. `safetydex` builds/starts a default sandbox, streams the Docker logs in a small TUI (matching the Codex dot spinner vibe) while it boots, injects your SSH key, then opens an SSH session that immediately runs `codex` with your flags. When you exit, the container stops and the workspace mount is cleaned up.
 
 ## Why
 - Avoid running risky Codex flags (e.g. `--yolo --search`) directly on the host.
@@ -48,6 +48,8 @@ All flags *not* starting with `--sd-` are forwarded to `codex`.
 - `--sd-image <name>`: Docker image to use (default `safetydex:latest`).
 - `--sd-name <name>`: Container name (default `safetydex-default`).
 - `--sd-port <port>`: Host port for SSH (default 4022 or next free).
+- `--sd-rebuild`: Force a Docker build before running (rebuilds even if the image exists).
+- `--sd-edit`: Open the Dockerfile in your `$EDITOR` and exit.
 - `--sd-keep`: Leave the container running after exiting SSH.
 - `--sd-no-build`: Do not build the image if it is missing.
 - `--sd-dry-run`: Print the planned config without starting anything.
@@ -57,7 +59,7 @@ Environment overrides: `SAFETYDEX_IMAGE`, `SAFETYDEX_CONTAINER`, `SAFETYDEX_USER
 
 ## Container image
 `Dockerfile` builds a minimal Ubuntu sandbox with:
-- Node 20 (NodeSource), Python 3 + pip/pipx, git, curl, sudo, build-essential.
+- Node 20 (NodeSource) + global `@openai/codex`, Python 3 + pip/pipx, git, curl, sudo, build-essential.
 - OpenSSH server with a non-root user (`coder`, password `safetydex` by default).
 - Simple entrypoint (`entrypoint.sh`) that aligns UID/GID to the host and tightens SSH config.
 
