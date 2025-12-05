@@ -22,10 +22,10 @@ RUN apt-get update && \
     npm install -g @openai/codex && \
     rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /var/run/sshd /opt/safetydex
+RUN mkdir -p /var/run/sshd /opt/dodex
 
-COPY entrypoint.sh /opt/safetydex/entrypoint.sh
-RUN chmod +x /opt/safetydex/entrypoint.sh
+COPY entrypoint.sh /opt/dodex/entrypoint.sh
+RUN chmod +x /opt/dodex/entrypoint.sh
 
 ENV LANG=C.UTF-8
 ENV NODE_NO_WARNINGS=1
@@ -34,4 +34,4 @@ ENV PATH="/root/.local/bin:${PATH}"
 EXPOSE 22
 WORKDIR /workspace
 
-CMD ["/opt/safetydex/entrypoint.sh"]
+CMD ["/opt/dodex/entrypoint.sh"]

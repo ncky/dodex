@@ -16,19 +16,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..");
 
-const DEFAULT_IMAGE = process.env.SAFETYDEX_IMAGE || "safetydex:latest";
-const DEFAULT_NAME = process.env.SAFETYDEX_CONTAINER || "safetydex-default";
-const DEFAULT_USER = process.env.SAFETYDEX_USER || "coder";
-const DEFAULT_PASSWORD = process.env.SAFETYDEX_PASSWORD || "safetydex";
-const DEFAULT_PORT = process.env.SAFETYDEX_PORT
-  ? Number(process.env.SAFETYDEX_PORT)
-  : 4022;
+const DEFAULT_IMAGE =
+  process.env.DODEX_IMAGE ||
+  process.env.SAFETYDEX_IMAGE ||
+  "dodex:latest";
+const DEFAULT_NAME =
+  process.env.DODEX_CONTAINER ||
+  process.env.SAFETYDEX_CONTAINER ||
+  "dodex-default";
+const DEFAULT_USER = process.env.DODEX_USER || process.env.SAFETYDEX_USER || "coder";
+const DEFAULT_PASSWORD =
+  process.env.DODEX_PASSWORD || process.env.SAFETYDEX_PASSWORD || "dodex";
+const DEFAULT_PORT = Number(
+  process.env.DODEX_PORT || process.env.SAFETYDEX_PORT || 4022,
+);
 const MAX_LOG_LINES = 120;
 const REFRESH_MS = 90;
 const BLINK_MS = 600;
 const SSH_CONNECT_TIMEOUT = 20_000;
 const GUARD_DIRNAME = ".workspace-guard";
-const SAFETYDEX_DIRNAME = ".safetydex";
+const DODEX_DIRNAME = ".dodex";
 const NOTIFY_LOG = "notify.log";
 const NOTIFY_SCRIPT = "notify.sh";
 
@@ -105,7 +112,7 @@ function render() {
   const logText = logs.join("\n");
 
   const header =
-    chalk.bold.cyan("Safetydex") +
+    chalk.bold.cyan("Dodex") +
     chalk.gray(" · containerized codex launcher");
   const divider = chalk.gray("─".repeat(80));
   const body = `${header}\n${chalk.bold("Logs (tail)")}\n${logText || chalk.gray("…waiting for output…")}\n${divider}\n${chalk.bold("Checklist")}\n${stepText}`;
@@ -142,7 +149,7 @@ function parseArgs(argv) {
     forceRebuild: false,
     editDockerfile: false,
     guard: true,
-    wrap: process.env.SAFETYDEX_WRAP || "tmux",
+    wrap: process.env.DODEX_WRAP || process.env.SAFETYDEX_WRAP || "tmux",
     help: false,
   };
   const codexArgs = [];
@@ -217,7 +224,7 @@ function parseArgs(argv) {
 
 function printHelp() {
   const help = `
-Usage: safetydex [codex args...]
+Usage: dodex [codex args...]
 
 Runs codex inside an isolated Ubuntu container. All non --sd-* flags are forwarded to codex.
 
@@ -235,8 +242,8 @@ Options:
   --sd-help, -h       Show this help
 
 Examples:
-  safetydex --yolo --search
-  safetydex --sd-image my/custom:tag -- --help   (pass --help through)
+  dodex --yolo --search
+  dodex --sd-image my/custom:tag -- --help   (pass --help through)
 `;
   process.stdout.write(help);
 }
@@ -273,7 +280,7 @@ async function openDockerfileInEditor() {
 function guardPaths(workspace) {
   const guardDir = path.join(workspace, GUARD_DIRNAME);
   const gitDir = path.join(guardDir, "git");
-  const notifyDir = path.join(workspace, SAFETYDEX_DIRNAME);
+  const notifyDir = path.join(workspace, DODEX_DIRNAME);
   const notifyLog = path.join(notifyDir, NOTIFY_LOG);
   const notifyScript = path.join(notifyDir, NOTIFY_SCRIPT);
   return { guardDir, gitDir, notifyDir, notifyLog, notifyScript };
@@ -291,13 +298,13 @@ async function ensureGuardRepo(workspace) {
       guardDir,
       "config",
       "user.email",
-      "safetydex@local",
+      "dodex@local",
     ]);
-    await execa("git", ["-C", guardDir, "config", "user.name", "Safetydex"]);
+    await execa("git", ["-C", guardDir, "config", "user.name", "Dodex"]);
     const excludePath = path.join(guardDir, ".git", "info", "exclude");
     await fs.promises.appendFile(
       excludePath,
-      `${GUARD_DIRNAME}/\n${SAFETYDEX_DIRNAME}/\n`,
+      `${GUARD_DIRNAME}/\n${DODEX_DIRNAME}/\n`,
       { encoding: "utf8" },
     );
     // initial baseline commit
@@ -344,7 +351,7 @@ async function ensureNotifyArtifacts(workspace) {
   if (!fs.existsSync(notifyScript)) {
     const script = `#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\\n' "$1" >> /workspace/${SAFETYDEX_DIRNAME}/${NOTIFY_LOG}
+printf '%s\\n' "$1" >> /workspace/${DODEX_DIRNAME}/${NOTIFY_LOG}
 `;
     await fs.promises.writeFile(notifyScript, script, {
       encoding: "utf8",
@@ -365,16 +372,28 @@ async function appendNotifyConfig(workspace) {
     await fs.promises.writeFile(configFile, "", "utf8");
   }
   const current = await fs.promises.readFile(configFile, "utf8");
-  const hasNotify =
-    current.includes("notify =") && current.includes(SAFETYDEX_DIRNAME);
-  if (hasNotify) return;
+  const targetLine = `notify = ["/workspace/${DODEX_DIRNAME}/${NOTIFY_SCRIPT}"]`;
+
+  // Remove all existing notify lines and our old comment to avoid duplicate keys.
+  const filtered = current
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        !line.trim().startsWith("notify =") &&
+        !line.includes("# dodex auto-notify"),
+    )
+    .join("\n")
+    .trimEnd();
+
   const lines = [
+    filtered,
     "",
-    "# safetydex auto-notify",
-    `notify = ["/workspace/${SAFETYDEX_DIRNAME}/${NOTIFY_SCRIPT}"]`,
+    "# dodex auto-notify",
+    targetLine,
     "",
-  ];
-  await fs.promises.appendFile(configFile, lines.join("\n"), "utf8");
+  ].filter(Boolean);
+
+  await fs.promises.writeFile(configFile, lines.join("\n"), "utf8");
 }
 
 async function startNotifyWatcher(workspace, onTurnComplete) {
@@ -454,7 +473,7 @@ async function runWithTmux({
     (await commandExists("lazygit")) ||
     fs.existsSync(path.join(repoRoot, "node_modules", ".bin", "lazygit"));
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-tmux-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dodex-tmux-"));
 
   const lazygitScript = path.join(tmpDir, "lazygit.sh");
   fs.writeFileSync(
@@ -474,7 +493,7 @@ USER=${user}
 
 while true; do
   clear
-  echo "safetydex port/tunnel helper (container: ${containerName})"
+  echo "dodex port/tunnel helper (container: ${containerName})"
   echo "Fetching listening ports..." >&2
   mapfile -t LINES < <(ssh "\${SSH_OPTS[@]}" "\${USER}@\${HOST}" "ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null" | tail -n +2 || true)
   if [ "\${#LINES[@]}" -eq 0 ] || { [ "\${#LINES[@]}" -eq 1 ] && [ -z "\${LINES[0]}" ]; }; then
@@ -530,7 +549,7 @@ done
   const helpScript = path.join(tmpDir, "help.sh");
   fs.writeFileSync(
     helpScript,
-    `#!/usr/bin/env bash\ncat <<'EOF'\nsafetydex tmux controls:\n  Ctrl-g: lazygit on guard repo\n  Ctrl-p: ports/tunnels view\n  Ctrl-l: container logs\n  Ctrl-s: ssh into container tmux (safetydex session)\n  Ctrl-h: this help\n  Ctrl-q: quit session\n\nPress enter to close\nEOF\nread\n`,
+    `#!/usr/bin/env bash\ncat <<'EOF'\ndodex tmux controls:\n  Ctrl-g: lazygit on guard repo\n  Ctrl-p: ports/tunnels view\n  Ctrl-l: container logs\n  Ctrl-s: ssh into container tmux (dodex session)\n  Ctrl-h: this help\n  Ctrl-q: quit session\n\nPress enter to close\nEOF\nread\n`,
     { mode: 0o755 },
   );
 
@@ -541,7 +560,7 @@ done
     `SSH_OPTS=(-p ${sshPort} -i ${keyPath} -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes -o ConnectTimeout=20)`,
     "HOST=127.0.0.1",
     `USER=${user}`,
-    'exec ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "tmux has-session -t safetydex 2>/dev/null && tmux attach-session -t safetydex || ( tmux new-session -d -s safetydex; tmux set-option -t safetydex status off; tmux bind-key -n C-q detach-client; tmux send-keys -t safetydex:0 \\"alias exit=\'tmux detach\' && clear\\" C-m; tmux attach-session -t safetydex )"',
+    'exec ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "tmux has-session -t dodex 2>/dev/null && tmux attach-session -t dodex || ( tmux new-session -d -s dodex; tmux set-option -t dodex status off; tmux bind-key -n C-q detach-client; tmux send-keys -t dodex:0 \\"alias exit=\'tmux detach\' && clear\\" C-m; tmux attach-session -t dodex )"',
   ].join("\n");
 
   fs.writeFileSync(sshTmuxScript, sshTmuxContent, { mode: 0o755 });
@@ -581,7 +600,7 @@ done
     "set -g status-interval 5",
     "set -g status-left-length 80",
     "set -g status-right-length 0",
-    'set -g status-left " safetydex | C-g:guard C-p:ports C-l:logs C-s:ssh C-h:help C-q:close/quit | ENTER/Esc exits popup "',
+    'set -g status-left " dodex | C-g:guard C-p:ports C-l:logs C-s:ssh C-h:help C-q:close/quit | ENTER/Esc exits popup "',
   ].join("\n");
 
   const binds = [
@@ -602,7 +621,7 @@ done
   const conf = `set -g mouse on\nset -g escape-time 0\n${status}\n${binds}\n`;
   fs.writeFileSync(confPath, conf, "utf8");
 
-  const sessionName = `safetydex-${Date.now()}`;
+  const sessionName = `dodex-${Date.now()}`;
   const socketPath = path.join(tmpDir, "tmux.sock");
   try {
     await execa(
@@ -659,7 +678,7 @@ async function runWithStmux({
   const spec = `[ [ -s 2/3 ${quoteForStmux(sshCmd)} .. [ ${quoteForStmux(lazygitCmd)} : ${quoteForStmux(portsCmd)} ] ] ]`;
   const stmuxBin = path.join(repoRoot, "node_modules", ".bin", "stmux");
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-stmux-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dodex-stmux-"));
   const specPath = path.join(tmpDir, "spec.stmux");
   fs.writeFileSync(specPath, spec, "utf8");
   try {
@@ -761,7 +780,7 @@ async function startContainer(opts) {
     "--name",
     name,
     "--hostname",
-    "safetydex",
+    "dodex",
     "--init",
     "-p",
     `${sshPort}:22`,
@@ -816,9 +835,9 @@ async function pickHostKey() {
     );
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-key-"));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dodex-key-"));
   const keyPath = path.join(tmpDir, "id_ed25519");
-  const comment = `safetydex-${randomBytes(4).toString("hex")}`;
+  const comment = `dodex-${randomBytes(4).toString("hex")}`;
   await execa(
     "ssh-keygen",
     ["-t", "ed25519", "-N", "", "-C", comment, "-f", keyPath],
@@ -842,7 +861,7 @@ async function injectAuthorizedKey(
   hostUid,
   hostGid,
 ) {
-  const authTemp = path.join(os.tmpdir(), `safetydex-auth-${Date.now()}.txt`);
+  const authTemp = path.join(os.tmpdir(), `dodex-auth-${Date.now()}.txt`);
   fs.writeFileSync(authTemp, `${publicKey}\n`, "utf8");
 
   await execa("docker", [
@@ -1017,7 +1036,7 @@ async function main() {
   const cleanups = [];
   let logTail;
   let stopNotify = null;
-  const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "safetydex-mask-"));
+  const maskDir = fs.mkdtempSync(path.join(os.tmpdir(), "dodex-mask-"));
   cleanups.push(() => {
     try {
       fs.rmSync(maskDir, { recursive: true, force: true });
@@ -1051,7 +1070,7 @@ async function main() {
       await ensureGuardRepo(workspace);
       await ensureNotifyArtifacts(workspace);
       await appendNotifyConfig(workspace);
-      await createCheckpoint(workspace, "safetydex start");
+      await createCheckpoint(workspace, "dodex start");
     }
 
     await startContainer({
@@ -1106,7 +1125,7 @@ async function main() {
       console.error(chalk.yellow("Next steps:"));
       console.error(`  docker exec -it ${containerName} bash`);
       console.error(
-        "  # install codex inside the container, then re-run safetydex",
+        "  # install codex inside the container, then re-run dodex",
       );
       console.error(
         chalk.gray(

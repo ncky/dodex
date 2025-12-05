@@ -2,7 +2,7 @@
 set -euo pipefail
 
 USER_NAME="${CONTAINER_USER:-coder}"
-USER_PASSWORD="${CONTAINER_PASSWORD:-safetydex}"
+USER_PASSWORD="${CONTAINER_PASSWORD:-dodex}"
 HOST_UID="${HOST_UID:-1000}"
 HOST_GID="${HOST_GID:-1000}"
 WORKDIR="${WORKDIR:-/workspace}"
@@ -13,7 +13,7 @@ ssh-keygen -A >/dev/null 2>&1
 
 # Create group/user matching host ids for friendlier workspace permissions.
 if ! getent group "${HOST_GID}" >/dev/null; then
-  groupadd -g "${HOST_GID}" "${USER_NAME}" || groupadd -g "${HOST_GID}" safetydexgroup || true
+  groupadd -g "${HOST_GID}" "${USER_NAME}" || groupadd -g "${HOST_GID}" dodexgroup || true
 fi
 
 if ! id -u "${USER_NAME}" >/dev/null 2>&1; then
@@ -23,8 +23,8 @@ fi
 echo "${USER_NAME}:${USER_PASSWORD}" | chpasswd
 
 if command -v sudo >/dev/null 2>&1; then
-  echo "${USER_NAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-safetydex
-  chmod 440 /etc/sudoers.d/90-safetydex
+  echo "${USER_NAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-dodex
+  chmod 440 /etc/sudoers.d/90-dodex
 fi
 
 # SSHD config tweaks
@@ -59,7 +59,7 @@ fi
 chown -R "${USER_NAME}:${HOST_GID}" "${CONFIG_DIR}"
 
 # Ensure notify script exists inside workspace (host-mounted)
-SAFETYDEX_DIR="/workspace/.safetydex"
+SAFETYDEX_DIR="/workspace/.dodex"
 NOTIFY_LOG="${SAFETYDEX_DIR}/notify.log"
 NOTIFY_SCRIPT="${SAFETYDEX_DIR}/notify.sh"
 mkdir -p "${SAFETYDEX_DIR}"
@@ -67,7 +67,7 @@ if [ ! -f "${NOTIFY_SCRIPT}" ]; then
 cat <<'EOF' > "${NOTIFY_SCRIPT}"
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$1" >> /workspace/.safetydex/notify.log
+printf '%s\n' "$1" >> /workspace/.dodex/notify.log
 EOF
   chmod +x "${NOTIFY_SCRIPT}"
 fi
