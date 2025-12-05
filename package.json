@@ -1,0 +1,23 @@
+{
+  "name": "safetydex",
+  "version": "0.1.0",
+  "description": "Run codex inside an isolated Ubuntu container with an auto-SSH workflow.",
+  "type": "module",
+  "bin": {
+    "safetydex": "./bin/safetydex.js"
+  },
+  "scripts": {
+    "start": "node ./bin/safetydex.js",
+    "dev": "node ./bin/safetydex.js --sd-dry-run",
+    "lint": "node --check ./bin/safetydex.js"
+  },
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "execa": "^8.0.1",
+    "log-update": "^5.0.1",
+    "yargs-parser": "^21.1.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
