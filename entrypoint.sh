@@ -58,21 +58,60 @@ EOF
 fi
 chown -R "${USER_NAME}:${HOST_GID}" "${CONFIG_DIR}"
 
-# Ensure notify script exists inside workspace (host-mounted)
-SAFETYDEX_DIR="/workspace/.dodex"
-NOTIFY_LOG="${SAFETYDEX_DIR}/notify.log"
-NOTIFY_SCRIPT="${SAFETYDEX_DIR}/notify.sh"
-mkdir -p "${SAFETYDEX_DIR}"
-if [ ! -f "${NOTIFY_SCRIPT}" ]; then
+# Ensure notify artifacts exist inside workspace (host-mounted), matching dodex.js
+DODEX_DIR="/workspace/.dodex"
+NOTIFY_LOG="${DODEX_DIR}/notify.log"
+NOTIFY_SCRIPT="${DODEX_DIR}/turn_end.py"
+mkdir -p "${DODEX_DIR}"
 cat <<'EOF' > "${NOTIFY_SCRIPT}"
-#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$1" >> /workspace/.dodex/notify.log
+#!/usr/bin/env python3
+import json, sys, pathlib
+
+LOG_PATH = pathlib.Path("/workspace/.dodex/notify.log")
+
+def parse_payload():
+    # Prefer last argv (Codex appends JSON as the final arg), but also allow stdin piping.
+    raw = sys.argv[-1] if len(sys.argv) >= 2 else sys.stdin.read()
+    raw = (raw or "").strip()
+
+    # Tolerate prefixes like +{...}
+    if raw.startswith("+"):
+        raw = raw[1:].lstrip()
+
+    return json.loads(raw)
+
+def main():
+    try:
+        payload = parse_payload()
+    except Exception:
+        return
+
+    event_type = payload.get("type") or "agent-turn-complete"
+    if event_type != "agent-turn-complete":
+        return
+
+    # Accept both shapes: Codex payload and your condensed log payload.
+    msg = (
+        payload.get("last-assistant-message")
+        or payload.get("last_assistant_message")
+        or payload.get("last")
+        or payload.get("summary")
+        or ""
+    )
+
+    out = {"type": "agent-turn-complete", "last-assistant-message": msg}
+    line = json.dumps(out, ensure_ascii=False)
+
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOG_PATH.open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+if __name__ == "__main__":
+    main()
 EOF
-  chmod +x "${NOTIFY_SCRIPT}"
-fi
+chmod +x "${NOTIFY_SCRIPT}"
 touch "${NOTIFY_LOG}"
-chown -R "${USER_NAME}:${HOST_GID}" "${SAFETYDEX_DIR}"
+chown -R "${USER_NAME}:${HOST_GID}" "${DODEX_DIR}"
 
 export HOME="/home/${USER_NAME}"
 cd "${WORKDIR}"

@@ -422,7 +422,6 @@ def main():
     with LOG_PATH.open("a", encoding="utf-8") as f:
         f.write(line + "\\n")
 
-    print(line, flush=True)
 
 if __name__ == "__main__":
     main()
@@ -676,7 +675,7 @@ done
     `SSH_OPTS=(-p ${sshPort} -i ${keyPath} -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes -o ConnectTimeout=20)`,
     "HOST=127.0.0.1",
     `USER=${user}`,
-    'exec ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "tmux has-session -t dodex 2>/dev/null && tmux attach-session -t dodex || ( tmux new-session -d -s dodex; tmux set-option -t dodex status off; tmux bind-key -n C-q detach-client; tmux send-keys -t dodex:0 \\"alias exit=\'tmux detach\' && clear\\" C-m; tmux attach-session -t dodex )"',
+    'exec ssh "${SSH_OPTS[@]}" "${USER}@${HOST}" "tmux has-session -t dodex 2>/dev/null && tmux attach-session -t dodex || ( tmux new-session -d -s dodex; tmux set-option -t dodex status off; tmux bind-key -n C-q detach-client; tmux send-keys -t dodex:0 \\"alias exit=\'tmux detach\' && cd /workspace && clear\\" C-m; tmux attach-session -t dodex )"',
   ].join("\n");
 
   fs.writeFileSync(sshTmuxScript, sshTmuxContent, { mode: 0o755 });
@@ -1041,7 +1040,12 @@ function sshCommonArgs(sshPort, keyPath) {
 }
 
 function buildRemoteCodexCommand(codexArgs) {
-  const defaultFlags = ["--yolo", "--search"];
+  const defaultFlags = [
+    "--yolo",
+    "--search",
+    "-c",
+    'notify=["python3","/workspace/.dodex/turn_end.py"]',
+  ];
   const mergedArgs = [...defaultFlags, ...codexArgs];
   const codexCmd = mergedArgs.length
     ? `codex ${mergedArgs.map(shellQuote).join(" ")}`
