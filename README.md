@@ -26,6 +26,7 @@ All non `--sd-*` flags are forwarded to codex.
 - `--sd-keep`                Leave container running after exit
 - `--sd-dry-run`             Print plan, do nothing
 - `--sd-no-guard`            Disable checkpoints
+- `--sd-reset-guard`         Wipe guard history (re-init) before starting
 - `--sd-wrap tmux|stmux|none|auto` (default tmux)
 - `--sd-help`, `-h`          Show wrapper help
 
@@ -38,6 +39,7 @@ Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`,
   - Status bar: grey normal, yellow when AFK; right side shows `AFK <hh:mm:ss/off> sent:<n>`.
 - AFK mode: stored in `@dodex_afk`; while on, each turn sends a random nudge from a preset list and increments `sent`.
 - Guard checkpoints: `.workspace-guard` snapshots on each codex turn (view via Ctrl-g). Masked inside container.
+  - Skip commits when only `.dodex/` files change; `--sd-reset-guard` wipes prior history.
 - Ports/logs helpers: Ctrl-p lists ports and opens SSH tunnels; Ctrl-l tails Docker logs.
 - Notify hook: sets `/workspace/.dodex/notify.sh` to capture agent turn events.
 - Wrap modes: tmux popups if tmux≥3.2; stmux layout if selected/auto; `--sd-wrap=none` falls back to plain ssh.

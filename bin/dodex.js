@@ -126,9 +126,11 @@ async function main() {
     if (codexConfigCleanup) cleanups.push(codexConfigCleanup);
 
     if (opts.guard) {
-      await ensureGuardRepo(workspace, addLog);
+      await ensureGuardRepo(workspace, addLog, { reset: opts.resetGuard });
       await ensureNotifyArtifacts(workspace);
-      await createCheckpoint(workspace, "dodex start", "", addLog);
+      await createCheckpoint(workspace, "dodex start", "", addLog, {
+        resetGuard: opts.resetGuard,
+      });
     }
 
     await startContainer(

@@ -70,11 +70,9 @@ import json, sys, pathlib
 LOG_PATH = pathlib.Path("/workspace/.dodex/notify.log")
 
 def parse_payload():
-    # Prefer last argv (Codex appends JSON as the final arg), but also allow stdin piping.
     raw = sys.argv[-1] if len(sys.argv) >= 2 else sys.stdin.read()
     raw = (raw or "").strip()
 
-    # Tolerate prefixes like +{...}
     if raw.startswith("+"):
         raw = raw[1:].lstrip()
 
@@ -90,7 +88,6 @@ def main():
     if event_type != "agent-turn-complete":
         return
 
-    # Accept both shapes: Codex payload and your condensed log payload.
     msg = (
         payload.get("last-assistant-message")
         or payload.get("last_assistant_message")
