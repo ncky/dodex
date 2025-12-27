@@ -8,6 +8,7 @@ import chalk from "chalk";
 import { createUi } from "../lib/ui.js";
 import { parseArgs, buildHelpText } from "../lib/args.js";
 import { ensureGuardRepo, createCheckpoint } from "../lib/guard.js";
+import { loadDodexConfig, saveDodexConfig } from "../lib/dodexConfig.js";
 import {
   ensureNotifyArtifacts,
   prepareCodexConfig,
@@ -39,6 +40,19 @@ import {
   GUARD_DIRNAME,
   repoRoot,
 } from "../lib/constants.js";
+
+function extractModelFromCodexArgs(codexArgs) {
+  for (let i = 0; i < codexArgs.length; i += 1) {
+    const arg = codexArgs[i];
+    if (arg === "--") break;
+    if ((arg === "-m" || arg === "--model") && codexArgs[i + 1]) {
+      return codexArgs[i + 1];
+    }
+    if (arg.startsWith("--model=")) return arg.split("=")[1] || null;
+    if (arg.startsWith("-m=")) return arg.split("=")[1] || null;
+  }
+  return null;
+}
 
 async function main() {
   const { opts, codexArgs } = parseArgs(process.argv.slice(2));
@@ -132,6 +146,21 @@ async function main() {
     codexConfigCleanup = codexPrepared.cleanup;
     if (codexConfigCleanup) cleanups.push(codexConfigCleanup);
 
+    let dodexConfig = null;
+    if (opts.guard) {
+      dodexConfig = await loadDodexConfig(workspace, addLog);
+      if (opts.afkModel) {
+        dodexConfig.afk.responder.model = opts.afkModel;
+        await saveDodexConfig(workspace, dodexConfig);
+      }
+    }
+    const envAfkModel =
+      process.env.DODEX_AFK_MODEL || process.env.SAFETYDEX_AFK_MODEL || "";
+    const configAfkModel = dodexConfig?.afk?.responder?.model || "";
+    const fallbackModel = extractModelFromCodexArgs(codexArgs) || "";
+    const afkResponderModel =
+      opts.afkModel || envAfkModel || configAfkModel || fallbackModel || null;
+
     if (opts.guard) {
       await ensureGuardRepo(workspace, addLog, { reset: opts.resetGuard });
       await ensureNotifyArtifacts(workspace);
@@ -162,21 +191,6 @@ async function main() {
 
     const sessionManager = createSessionManager({ addLog });
 
-    if (opts.guard) {
-      stopNotify = await startNotifyWatcher({
-        workspace,
-        onTurnComplete: async (title, body = "") => {
-          await createCheckpoint(workspace, title || "codex turn complete", body, addLog);
-        },
-        addLog,
-        readAfkFlagOnce: sessionManager.readAfkFlagOnce,
-        tmuxSendMessage: sessionManager.tmuxSendMessage,
-        pickAfkMessage: sessionManager.pickAfkMessage,
-        incrementAfkSendCount: sessionManager.incrementAfkSendCount,
-        updateAfkStatusLine: sessionManager.updateAfkStatusLine,
-      });
-    }
-
     setStep("keys", "running", "copying");
     const keyInfo = await pickHostKey();
     if (keyInfo.cleanup) cleanups.push(keyInfo.cleanup);
@@ -197,6 +211,29 @@ async function main() {
       keyPath: keyInfo.privateKey,
     }, addLog);
     setStep("ssh", "ok");
+
+    if (opts.guard) {
+      stopNotify = await startNotifyWatcher({
+        workspace,
+        containerName,
+        user: DEFAULT_USER,
+        afkResponderModel,
+        onTurnComplete: async (title, body = "") => {
+          await createCheckpoint(
+            workspace,
+            title || "codex turn complete",
+            body,
+            addLog,
+          );
+        },
+        addLog,
+        readAfkFlagOnce: sessionManager.readAfkFlagOnce,
+        tmuxSendMessage: sessionManager.tmuxSendMessage,
+        pickAfkMessage: sessionManager.pickAfkMessage,
+        incrementAfkSendCount: sessionManager.incrementAfkSendCount,
+        updateAfkStatusLine: sessionManager.updateAfkStatusLine,
+      });
+    }
 
     setStep("codex", "running", codexArgs.join(" ") || "codex");
     try {
