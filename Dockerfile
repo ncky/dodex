@@ -33,6 +33,9 @@ RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal && \
     echo 'source "$HOME/.cargo/env"' >> /home/coder/.bashrc
 ENV PATH="/home/coder/.cargo/bin:${PATH}"
 
+RUN npm cache clean --force \
+    && npm install -g @openai/codex@latest \
+    && npm cache clean --force
 
 RUN python3 -m pip install --no-cache-dir --upgrade pip && \
     python3 -m pip install --no-cache-dir uv pipx
