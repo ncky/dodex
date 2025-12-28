@@ -157,9 +157,17 @@ async function main() {
     const envAfkModel =
       process.env.DODEX_AFK_MODEL || process.env.SAFETYDEX_AFK_MODEL || "";
     const configAfkModel = dodexConfig?.afk?.responder?.model || "";
+    const envAfkReasoningEffort =
+      process.env.DODEX_AFK_REASONING_EFFORT ||
+      process.env.SAFETYDEX_AFK_REASONING_EFFORT ||
+      "";
+    const configAfkReasoningEffort =
+      dodexConfig?.afk?.responder?.reasoning_effort || "";
     const fallbackModel = extractModelFromCodexArgs(codexArgs) || "";
     const afkResponderModel =
       opts.afkModel || envAfkModel || configAfkModel || fallbackModel || null;
+    const afkResponderReasoningEffort =
+      envAfkReasoningEffort || configAfkReasoningEffort || null;
 
     if (opts.guard) {
       await ensureGuardRepo(workspace, addLog, { reset: opts.resetGuard });
@@ -218,6 +226,7 @@ async function main() {
         containerName,
         user: DEFAULT_USER,
         afkResponderModel,
+        afkResponderReasoningEffort,
         onTurnComplete: async (title, body = "") => {
           await createCheckpoint(
             workspace,
