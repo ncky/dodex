@@ -237,6 +237,7 @@ async function main() {
         },
         addLog,
         readAfkFlagOnce: sessionManager.readAfkFlagOnce,
+        setAfkThinking: sessionManager.setAfkThinking,
         tmuxSendMessage: sessionManager.tmuxSendMessage,
         pickAfkMessage: sessionManager.pickAfkMessage,
         incrementAfkSendCount: sessionManager.incrementAfkSendCount,
