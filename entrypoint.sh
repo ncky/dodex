@@ -20,6 +20,14 @@ if ! id -u "${USER_NAME}" >/dev/null 2>&1; then
   useradd -m -u "${HOST_UID}" -g "${HOST_GID}" -s /bin/bash "${USER_NAME}"
 fi
 
+# The image can create /home/coder during build (e.g. Rust toolchain), leaving it root-owned.
+# Ensure the runtime user owns their home dir so tools can write caches (e.g. uv -> ~/.cache/uv).
+HOME_DIR="$(getent passwd "${USER_NAME}" | cut -d: -f6 || true)"
+HOME_DIR="${HOME_DIR:-/home/${USER_NAME}}"
+mkdir -p "${HOME_DIR}/.cache"
+chown "${USER_NAME}:${HOST_GID}" "${HOME_DIR}"
+chown "${USER_NAME}:${HOST_GID}" "${HOME_DIR}/.cache"
+
 echo "${USER_NAME}:${USER_PASSWORD}" | chpasswd
 
 if command -v sudo >/dev/null 2>&1; then
