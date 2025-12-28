@@ -54,6 +54,12 @@ function extractModelFromCodexArgs(codexArgs) {
   return null;
 }
 
+function parsePositiveInt(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.floor(n);
+}
+
 async function main() {
   const { opts, codexArgs } = parseArgs(process.argv.slice(2));
   const ui = createUi({ logFileEnabled: opts.logFile });
@@ -163,11 +169,21 @@ async function main() {
       "";
     const configAfkReasoningEffort =
       dodexConfig?.afk?.responder?.reasoning_effort || "";
+    const envAfkResponderTimeoutMs = parsePositiveInt(
+      process.env.DODEX_AFK_RESPONDER_TIMEOUT_MS ||
+        process.env.SAFETYDEX_AFK_RESPONDER_TIMEOUT_MS ||
+        "",
+    );
+    const configAfkResponderTimeoutMs = parsePositiveInt(
+      dodexConfig?.afk?.responder?.timeout_ms,
+    );
     const fallbackModel = extractModelFromCodexArgs(codexArgs) || "";
     const afkResponderModel =
       opts.afkModel || envAfkModel || configAfkModel || fallbackModel || null;
     const afkResponderReasoningEffort =
       envAfkReasoningEffort || configAfkReasoningEffort || null;
+    const afkResponderTimeoutMs =
+      envAfkResponderTimeoutMs || configAfkResponderTimeoutMs || null;
 
     if (opts.guard) {
       await ensureGuardRepo(workspace, addLog, { reset: opts.resetGuard });
@@ -227,6 +243,7 @@ async function main() {
         user: DEFAULT_USER,
         afkResponderModel,
         afkResponderReasoningEffort,
+        afkResponderTimeoutMs,
         onTurnComplete: async (title, body = "") => {
           await createCheckpoint(
             workspace,

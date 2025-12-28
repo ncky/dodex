@@ -32,7 +32,7 @@ All non `--sd-*` flags are forwarded to codex.
 - `--sd-afk-model <model>`   Model used for AFK responder (default `gpt-5.2` with `xhigh` reasoning)
 - `--sd-help`, `-h`          Show wrapper help
 
-Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`, `DODEX_PORT`, `DODEX_WRAP`, `DODEX_AFK_MODEL`, `DODEX_AFK_REASONING_EFFORT`, `DODEX_GIT_NAME`, `DODEX_GIT_EMAIL`
+Env overrides: `DODEX_IMAGE`, `DODEX_CONTAINER`, `DODEX_USER`, `DODEX_PASSWORD`, `DODEX_PORT`, `DODEX_WRAP`, `DODEX_AFK_MODEL`, `DODEX_AFK_REASONING_EFFORT`, `DODEX_AFK_RESPONDER_TIMEOUT_MS`, `DODEX_GIT_NAME`, `DODEX_GIT_EMAIL`
 Defaults: if no name is given, each run uses a fresh random container name to allow multiple concurrent dodex instances.
 
 ## Features
