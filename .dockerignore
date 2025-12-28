@@ -1,0 +1,7 @@
+.git
+node_modules
+.dodex
+.workspace-guard
+*.log
+npm-debug.log*
+.DS_Store
