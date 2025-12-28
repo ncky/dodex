@@ -27,6 +27,20 @@ if command -v sudo >/dev/null 2>&1; then
   chmod 440 /etc/sudoers.d/90-dodex
 fi
 
+# Configure git identity for the container user (avoids "Author identity unknown").
+GIT_NAME="${DODEX_GIT_NAME:-${SAFETYDEX_GIT_NAME:-Dodex}}"
+GIT_EMAIL="${DODEX_GIT_EMAIL:-${SAFETYDEX_GIT_EMAIL:-dodex@local}}"
+if command -v git >/dev/null 2>&1; then
+  if command -v sudo >/dev/null 2>&1; then
+    sudo -u "${USER_NAME}" -H git config --global user.name "${GIT_NAME}" || true
+    sudo -u "${USER_NAME}" -H git config --global user.email "${GIT_EMAIL}" || true
+  else
+    HOME="/home/${USER_NAME}" git config --global user.name "${GIT_NAME}" || true
+    HOME="/home/${USER_NAME}" git config --global user.email "${GIT_EMAIL}" || true
+    chown "${USER_NAME}:${HOST_GID}" "/home/${USER_NAME}/.gitconfig" 2>/dev/null || true
+  fi
+fi
+
 # SSHD config tweaks
 sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config
 sed -i 's/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
