@@ -5,4 +5,5 @@ npm-debug.log*
 *.log
 .DS_Store
 coverage
-.dodex/
+.dodex
+.workspace-guard
